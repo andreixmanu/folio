@@ -26,7 +26,7 @@ import {
   type RecurringPayment,
   type Transaction,
 } from '@/features/budget/model';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 import { useUiStore } from '@/store/ui-store';
 
 import { renderWithProviders } from '../test/test-utils';
@@ -54,6 +54,7 @@ function emptyBudgetState() {
     categoryOverrides: {},
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
+    ...blankSubscriptionState(),
   };
 }
 
@@ -305,6 +306,89 @@ describe('budgets screen', () => {
     expect(screen.getAllByText('Abbonamento').length).toBe(subscriptions.length);
     expect(screen.getByTestId('recurring-total')).toHaveTextContent(`~${total}/mese`);
     expect(screen.getByTestId(`recurring-${subscriptions[0]?.merchantKey}`)).toHaveTextContent(/prossimo/);
+    await view.unmount();
+  });
+
+  test('adds, edits and deletes a manual subscription without counting the detected match twice', async () => {
+    const now = new Date();
+    const detected = detectRecurring(loadedTransactions(now), now);
+    const netflix = detected.find((item) => item.merchantKey === 'netflix');
+    expect(netflix).toBeDefined();
+    const categoryId = useBudgetStore.getState().createCategory({
+      label: 'Streaming',
+      icon: 'Music',
+      color: { dark: '#B98CFF', light: '#7A52D6' },
+    });
+    expect(categoryId).toBeTruthy();
+
+    const view = await renderWithProviders(<BudgetsScreen />);
+    await screen.findByTestId('budget-recurring');
+    await fireEvent.press(screen.getByTestId('subscription-add'));
+    await fireEvent.changeText(screen.getByTestId('subscription-name'), 'Film');
+    await fireEvent.changeText(screen.getByTestId('subscription-amount'), '10');
+    await fireEvent.changeText(screen.getByTestId('subscription-date'), '01/06/2099');
+    await fireEvent.press(screen.getByTestId('subscription-category-toggle'));
+    await fireEvent.press(screen.getByTestId(`subscription-cat-${categoryId ?? ''}`));
+    await fireEvent.changeText(screen.getByTestId('subscription-match'), 'netflix');
+    await fireEvent.press(screen.getByTestId('subscription-save'));
+
+    const saved = useBudgetStore.getState().manualSubscriptions[0];
+    expect(saved).toMatchObject({ name: 'Film', amount: 10, categoryId, matchText: 'netflix', nextDate: '2099-06-01' });
+    expect(screen.queryByTestId('recurring-netflix')).toBeNull();
+    expect(screen.getByTestId(`recurring-manual:${saved?.id ?? ''}`)).toHaveTextContent(/Film/);
+
+    await fireEvent.press(screen.getByTestId(`recurring-manual:${saved?.id ?? ''}`));
+    await fireEvent.changeText(screen.getByTestId('subscription-amount'), '12,5');
+    await fireEvent.press(screen.getByTestId('subscription-save'));
+    expect(useBudgetStore.getState().manualSubscriptions[0]?.amount).toBe(12.5);
+
+    await fireEvent.press(screen.getByTestId(`recurring-manual:${saved?.id ?? ''}`));
+    await fireEvent.press(screen.getByTestId('subscription-destroy'));
+    await fireEvent.press(screen.getByTestId('subscription-destroy-confirm'));
+    expect(useBudgetStore.getState().manualSubscriptions).toEqual([]);
+    expect(screen.getByTestId('recurring-netflix')).toBeTruthy();
+    if (categoryId) useBudgetStore.getState().deleteCategory(categoryId);
+    await view.unmount();
+  });
+
+  test('overrides the amount of a detected subscription', async () => {
+    const now = new Date();
+    const subscription = detectRecurring(loadedTransactions(now), now).find((item) => item.merchantKey === 'netflix');
+    expect(subscription).toBeDefined();
+    if (!subscription) return;
+
+    const view = await renderWithProviders(<BudgetsScreen />);
+    await screen.findByTestId('recurring-netflix');
+    await fireEvent.press(screen.getByTestId('recurring-netflix'));
+    expect(screen.queryByTestId('subscription-match')).toBeNull();
+    await fireEvent.changeText(screen.getByTestId('subscription-amount'), '19,90');
+    await fireEvent.press(screen.getByTestId('subscription-save'));
+
+    expect(useBudgetStore.getState().subscriptionOverrides.netflix?.amount).toBe(19.9);
+    expect(screen.getByTestId('recurring-netflix')).toHaveTextContent(/19,90/);
+    await view.unmount();
+  });
+
+  test('hides a detected subscription until it is restored', async () => {
+    const now = new Date();
+    const subscription = detectRecurring(loadedTransactions(now), now).find((item) => item.isSubscription);
+    expect(subscription).toBeDefined();
+    if (!subscription) return;
+    const key = subscription.merchantKey;
+
+    const view = await renderWithProviders(<BudgetsScreen />);
+    await screen.findByTestId(`recurring-${key}`);
+    await fireEvent(screen.getByTestId(`recurring-${key}`), 'longPress');
+    await fireEvent.press(screen.getByTestId(`subscription-remove-${key}`));
+    expect(screen.getByTestId(`recurring-${key}`)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId(`subscription-remove-confirm-${key}`));
+
+    expect(useBudgetStore.getState().dismissedSubscriptions).toContain(key);
+    expect(screen.queryByTestId(`recurring-${key}`)).toBeNull();
+    await fireEvent.press(screen.getByTestId('subscriptions-hidden-toggle'));
+    await fireEvent.press(screen.getByTestId(`subscription-restore-${key}`));
+    expect(screen.getByTestId(`recurring-${key}`)).toBeTruthy();
+    expect(useBudgetStore.getState().dismissedSubscriptions).not.toContain(key);
     await view.unmount();
   });
 });
