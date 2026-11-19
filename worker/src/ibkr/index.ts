@@ -1,9 +1,9 @@
 import type { Env } from '../env';
 import type { FetchImpl } from '../wallets/types';
 
-import { parseFlexEnvelope, parseFlexStatement, type IbkrCash, type IbkrPosition } from './parse';
+import { parseFlexEnvelope, parseFlexStatement, type FlexTrade, type IbkrCash, type IbkrPosition } from './parse';
 
-export type { IbkrCash, IbkrPosition } from './parse';
+export type { FlexTrade, IbkrCash, IbkrPosition } from './parse';
 
 const SEND_URL = 'https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest';
 const USER_AGENT = 'folio-worker/0.1';
@@ -34,6 +34,11 @@ export type PositionsResponse = {
   positions: IbkrPosition[];
   cash: IbkrCash[];
   totalValueBase: number;
+  /**
+   * Trades from the statement, kept in KV for `/history`. Stripped from `GET /positions`.
+   * Absent on a cache row written before trades were parsed.
+   */
+  trades?: FlexTrade[];
 };
 
 export class FlexError extends Error {
@@ -100,6 +105,7 @@ export function buildPositionsResponse(xml: string, fetchedAtMs: number): Positi
     positions: parsed.positions,
     cash: parsed.cash,
     totalValueBase: Math.round(total * 100) / 100,
+    trades: parsed.trades,
   };
 }
 
@@ -129,7 +135,8 @@ export async function getPositions(env: Env, deps: FlexDeps): Promise<PositionsR
   const now = deps.now();
 
   const cached = await readCache(kv);
-  if (cached && now - cached.fetchedAtMs < IBKR_FRESH_MS) return { ...cached.data, stale: false };
+  // A row from before trades were stored has to be fetched once, or quantity history stays blind.
+  if (cached && Array.isArray(cached.data.trades) && now - cached.fetchedAtMs < IBKR_FRESH_MS) return { ...cached.data, stale: false };
   if (cached && kv && (await kv.get(KV_FAIL_KEY).catch(() => null))) return { ...cached.data, stale: true };
 
   if (!inflight) {

@@ -68,6 +68,31 @@ describe('flex parser', () => {
   test('rejects non-statements', () => {
     expect(() => parseFlexStatement('<html/>')).toThrow();
   });
+
+  test('trades: signed quantity, executions win over the order, dividends are ignored', () => {
+    const xml = `<FlexQueryResponse>
+      <FlexStatements><FlexStatement accountId="U999" fromDate="20261101" toDate="20261116" whenGenerated="20261117;084623">
+      <Trades>
+        <Trade accountId="U999" assetCategory="STK" symbol="ACME" conid="222" isin="US1" currency="USD" listingExchange="NASDAQ" dateTime="20261110;153000" quantity="4" buySell="BUY" transactionType="ExchTrade" levelOfDetail="ORDER" />
+        <Trade assetCategory="STK" symbol="ACME" conid="222" currency="USD" listingExchange="NASDAQ" dateTime="20261110;153000" quantity="-4" buySell="SELL" transactionType="ExchTrade" levelOfDetail="EXECUTION" />
+        <Trade assetCategory="STK" symbol="ACME" conid="222" currency="USD" quantity="1" transactionType="Dividend" />
+      </Trades>
+      </FlexStatement></FlexStatements></FlexQueryResponse>`;
+    const parsed = parseFlexStatement(xml);
+    expect(parsed.trades).toEqual([
+      {
+        symbol: 'ACME',
+        conid: '222',
+        isin: null,
+        currency: 'USD',
+        listingExchange: 'NASDAQ',
+        assetCategory: 'STK',
+        qty: -4,
+        t: Date.parse('2026-11-10T15:30:00Z') / 1000,
+      },
+    ]);
+    expect(JSON.stringify(parsed.trades)).not.toContain('U999');
+  });
 });
 
 describe('GET /positions', () => {
@@ -90,6 +115,7 @@ describe('GET /positions', () => {
     expect(body.stale).toBe(false);
     expect(body.totalValueBase).toBe(865);
     expect(body.positions).toHaveLength(2);
+    expect(body).not.toHaveProperty('trades');
     expect(fetch).toHaveBeenCalledTimes(3);
     const [sendUrl, init] = fetch.mock.calls[0]!;
     expect(sendUrl).toContain('SendRequest?t=tok&q=123&v=3');

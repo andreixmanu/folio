@@ -7,6 +7,7 @@ import { TtlCache } from "./cache";
 import { handleChat } from "./chat";
 import type { Env } from "./env";
 import { FlexError, getPositions } from "./ibkr";
+import { loadIbkrHistory } from "./ibkr/history";
 import { fetchQuotes, fetchSeries, KrakenError, type Fetcher } from "./kraken";
 import {
   defaultFetchLogo,
@@ -156,15 +157,43 @@ export function createApp(deps: AppDeps = {}) {
     ),
   );
 
-  /** GET /history?symbols=BTC,ETH&range=1M */
+  /**
+   * GET /history?symbols=BTC,ETH&range=1M
+   * With a valid `X-Folio-Token`, also returns `ibkr`: EUR closes for each Flex
+   * stock/ETF (Yahoo prices × ECB FX). That block is private and never edge-cached.
+   */
   app.get("/history", async (c) => {
     const range = parseRange(c.req.query("range") ?? "1M");
     if (!range)
       return c.json({ error: "Invalid range (1D, 1W, 1M, 1Y, ALL)" }, 400);
+    const token = c.req.header("X-Folio-Token") ?? "";
+    const authed = token ? (await requireAppToken(c.env, token)) === null : false;
     const { supported, unsupported } = parseSymbols(c.req.query("symbols"));
-    if (supported.length === 0 && unsupported.length === 0) {
+    if (supported.length === 0 && unsupported.length === 0 && !authed) {
       return c.json({ error: "Missing ?symbols=" }, 400);
     }
+    const ibkrPromise = authed
+      ? loadIbkrHistory(
+          c.env,
+          {
+            fetch: fetchImpl,
+            now,
+            sleep,
+            delaysMs: deps.flexDelaysMs,
+            // Throws when there is no ExecutionContext (tests). `kvPut` then awaits the write.
+            waitUntil: (promise) => {
+              c.executionCtx.waitUntil(promise);
+            },
+          },
+          range,
+        ).catch(() => ({
+          source: "yahoo" as const,
+          fx: "ecb" as const,
+          partial: true,
+          missing: [] as string[],
+          series: [],
+        }))
+      : Promise.resolve(undefined);
     const spec = RANGE_SPECS[range];
     const nowSec = Math.floor(now() / 1000);
     const rawKv = c.env?.XAI_AUTH as KVNamespace | undefined;
@@ -227,7 +256,9 @@ export function createApp(deps: AppDeps = {}) {
     // Sequential: parallel OHLC calls trip Kraken's per-IP limit much sooner.
     const series = [];
     for (const symbol of supported) series.push(await loadOne(symbol));
-    c.header("Cache-Control", `public, max-age=${Math.min(spec.ttlSec, 300)}`);
+    const ibkr = await ibkrPromise;
+    const maxAge = Math.min(spec.ttlSec, 300);
+    c.header("Cache-Control", authed ? `private, max-age=${maxAge}` : `public, max-age=${maxAge}`);
     return c.json({
       currency: "EUR",
       source: "kraken",
@@ -236,6 +267,7 @@ export function createApp(deps: AppDeps = {}) {
       updatedAt: new Date(now()).toISOString(),
       series,
       unsupported,
+      ...(ibkr ? { ibkr } : {}),
     });
   });
 
@@ -341,7 +373,9 @@ export function createApp(deps: AppDeps = {}) {
         delaysMs: deps.flexDelaysMs,
       });
       c.header("Cache-Control", "private, max-age=300");
-      return c.json(body);
+      // Trades stay in KV for /history. The phone only needs the open positions.
+      const { trades: _trades, ...publicBody } = body;
+      return c.json(publicBody);
     } catch (e) {
       if (e instanceof FlexError && e.code === "not_configured")
         return c.json({ error: "ibkr_not_configured" }, 503);

@@ -25,7 +25,8 @@ function priceKey(row: { symbol: string; instrumentId?: string }): string {
  * That is `quantity × (last − previous)` when `changePct` is `(last − previous) / previous`.
  * A change of −100% or worse has no finite previous price.
  * Portfolio percent is the summed euro move divided by `(total − move)`, the previous value.
- * Crypto `changePct` is versus today's 00:00 UTC open. Stocks are 0 until a price feed exists.
+ * Crypto `changePct` is versus today's 00:00 UTC open. The statement has no open, so a
+ * stock's day change stays 0; the range chip uses the history series instead.
  * This is not the 1D chart, which is the last 24 hours of candles.
  */
 function dayDelta(value: number, changePct: number): number {
@@ -81,6 +82,22 @@ function closeAt(series: PriceSeries, t: number): number | undefined {
     } else hi = mid - 1;
   }
   return found;
+}
+
+/** Share count at `t`. Steps replace today's quantity. Before the first step, the opening quantity. */
+function qtyAt(steps: readonly { t: number; qty: number }[] | undefined, fallback: number, t: number): number {
+  if (!steps || steps.length === 0) return fallback;
+  let lo = 0;
+  let hi = steps.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (steps[mid]!.t <= t) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found >= 0 ? steps[found]!.qty : steps[0]!.qty;
 }
 
 /**
@@ -176,11 +193,12 @@ export function selectHistoryLive(
 }
 
 /**
- * One path for the hero chart. Values are EUR: Kraken EUR closes for crypto, IBKR
- * `markPriceBase` (statement `fxRateToBase`) for stocks. Quantities are today's.
- * There is no cash-flow ledger, so a deposit is not added and a withdrawal is not
- * subtracted — the euro change is the price move of the current bag. The window
- * starts when every series has a price, so a later listing does not look like a buy at 0.
+ * One path for the hero chart. Values are EUR: Kraken EUR closes for crypto, and for
+ * stocks either Yahoo closes already converted on the Worker or, when that history is
+ * missing, the statement `markPriceBase`. A series with `quantities` uses the share
+ * count held at each point; otherwise the quantity is today's (a deposit is not a
+ * separate flow). The window starts when every series has a price, so a later listing
+ * does not look like a buy at 0.
  */
 export function assembleValueHistory(args: {
   positions: readonly Position[];
@@ -189,23 +207,27 @@ export function assembleValueHistory(args: {
   quotes: readonly PriceQuote[];
   range: TimeRange;
   live?: { t: number; value: number };
+  /** A holding had no market history and was kept flat. */
+  partial?: boolean;
 }): ValueHistory {
   const { start, end } = historyWindow(args.cryptoSeries, args.live?.t ?? 0, args.range);
   const base = [...args.cryptoSeries, ...args.stockSeries];
   const series = [...base, ...flatMarkSeries(args.positions, args.quotes, base, start, end)];
-  return buildValueHistory(
+  const history = buildValueHistory(
     args.positions,
     series,
     args.range,
     selectHistoryLive(args.positions, series, args.quotes, args.live),
   );
+  return args.partial ? { ...history, partial: true } : history;
 }
 
 /**
- * Portfolio value over time = current quantities × historical prices (no trade history).
- * Uses the densest series as the time axis, limited to the window where every held
- * symbol has data (so e.g. SOL's later listing doesn't distort `ALL`). If `live` is given,
- * it is appended as the latest point so the chart ends at the live total.
+ * Portfolio value over time. Each series is multiplied by its quantity steps when it has
+ * them, otherwise by the current quantity. The densest series is the time axis, limited
+ * to the window where every held symbol has data (so e.g. SOL's later listing doesn't
+ * distort `ALL`). A missing close carries the previous one. If `live` is given, it is
+ * appended as the latest point so the chart ends at the live total.
  */
 export function buildValueHistory(
   positions: readonly Position[],
@@ -230,7 +252,10 @@ export function buildValueHistory(
     points = axis.map((t) => ({
       timestamp: t,
       value: round2(
-        usable.reduce((sum, s) => sum + (closeAt(s, t) ?? 0) * (qty.get(priceKey(s)) ?? 0), 0),
+        usable.reduce(
+          (sum, s) => sum + (closeAt(s, t) ?? 0) * qtyAt(s.quantities, qty.get(priceKey(s)) ?? 0, t),
+          0,
+        ),
       ),
     }));
   }

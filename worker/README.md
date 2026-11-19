@@ -5,7 +5,7 @@ Cloudflare Worker (Hono) that proxies Kraken's free public API (no key) and norm
 | Endpoint | Description | Cache |
 | --- | --- | --- |
 | `GET /prices?symbols=BTC,ETH,SOL` | Live EUR quotes (Kraken `Ticker`), `changePct` vs today's 00:00 UTC open | 30 s |
-| `GET /history?symbols=BTC,ETH&range=1M` | Close prices (Kraken `OHLC`), `t` in seconds | 1 min – 6 h by range |
+| `GET /history?symbols=BTC,ETH&range=1M` | Crypto closes (Kraken `OHLC`), `t` in seconds. With `X-Folio-Token`, also `ibkr`: EUR closes for each Flex stock/ETF | 1 min – 6 h by range; IBKR bars in KV (15 min prices 5 min, daily prices 6 h, ECB rates 12 h) |
 | `GET /logo/:symbol` | Stock/ETF logo PNG, proxied from Financial Modeling Prep's public no-key image endpoint (ETFs mapped to the issuer listing, e.g. VWCE → VWRL.L); 404 if unknown | 7 days (misses 1 day) |
 | `GET /news` | Finance and crypto headlines aggregated from the RSS/Atom feeds below. Optional `?category=` of `mercati`, `crypto` or `italia` (anything else is 400). Public, no token. Body: `{ updatedAt, items, feeds }` where each feed is `{ id, source, category, ok, count, error? }` | 10 min |
 | `POST /chat` | Assistente mercati (xAI). Header `X-Folio-Token`. SSE: `status` (`thinking`, `searching_web`, `searching_x`), `delta`, `sources`, `error`, `done` | – |
@@ -15,6 +15,16 @@ Cloudflare Worker (Hono) that proxies Kraken's free public API (no key) and norm
 Ranges → OHLC interval (≤ 720 candles): 1D 15m · 1W 1h · 1M 4h · 1Y 1d · ALL 1w.
 Unknown symbols are returned in `unsupported` so the app can try a fallback source later.
 Symbol map and Kraken naming quirks (XBT/XXBT, XETHZEUR, XDG…) live in `src/symbols.ts`.
+
+## IBKR history
+
+A valid `X-Folio-Token` adds an `ibkr` object to `GET /history`. No new secret and no D1 migration: prices come from the public Yahoo chart endpoint and FX from Frankfurter (ECB reference rates). Both are cached in the existing `XAI_AUTH` KV. The response is `Cache-Control: private` and is not stored in the edge cache.
+
+`ibkr.series[]` is EUR per share (`points[].t` in seconds, same clock as Kraken). `ibkr.partial` is true when a listing had no usable price; that line is the statement mark held flat, and its symbol is in `ibkr.missing`. A missing bar is carried forward. It is never priced at 0.
+
+Quantity comes from the Flex `Trades` section when the statement has one (`quantities` on the series). Before the first trade in the file the share count is today's quantity minus those trades, held constant. If the Activity query does not include Trades, or only covers a short period, earlier buys and sells are not reconstructed and today's quantity is used for the rest of the range. Splits and transfers are not applied. Statement timestamps have no timezone and are read as UTC. ECB publishes one rate per business day, so a 1D bar uses that day's rate.
+
+No Worker deploy is done from this repo change. The chart keeps the flat statement line until the new Worker is deployed. The Flex query should include Trades over a long period if quantity changes should show up.
 
 ## News feeds
 

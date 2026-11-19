@@ -7,7 +7,8 @@ const app = createApp();
  * Edge cache in front of the app (Cache API). In-isolate TTL caching in `createApp`
  * also coalesces upstream Kraken calls. Non-GET (including POST /chat) is never cached.
  * `/wallets`, `/positions`, `/bank/*` and any request carrying `X-Folio-Token` skip the public
- * Cache API. The cache key is the URL only, so a private 200 must never be stored.
+ * Cache API. `/history` with that header embeds IBKR prices and is private. The cache key is
+ * the URL only, so a private 200 must never be stored.
  * `GET /news` is public: the cache key is the full request URL, so `?category=` is part of it.
  */
 export default {

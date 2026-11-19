@@ -285,6 +285,117 @@ describe('range change', () => {
     expect(history.changePct).toBeCloseTo((40 / 110) * 100, 10);
   });
 
+  test('a buy is in the series, and a missing stock print is not a loss', () => {
+    const bought = buildValueHistory(
+      [stock(4)],
+      [
+        {
+          symbol: 'ACME',
+          instrumentId: 'c:42',
+          points: [
+            { t: 1_000, close: 10 },
+            { t: 2_000, close: 10 },
+            { t: 3_000, close: 12 },
+          ],
+          quantities: [
+            { t: 0, qty: 2 },
+            { t: 2_000, qty: 4 },
+          ],
+        },
+      ],
+      '1Y',
+    );
+    // 2 × 10, then 4 × 10, then 4 × 12. The buy is +20 of the +28 move.
+    expect(bought.points.map((p) => p.value)).toEqual([20, 40, 48]);
+    expect(bought.change).toBe(28);
+    expect(bought.changePct).toBe(140);
+
+    // t=2 has no ACME print, so the 10 is carried. The dip is only BTC.
+    const carried = buildValueHistory(
+      [coin('BTC', 1), stock(2)],
+      [
+        {
+          symbol: 'BTC',
+          points: [
+            { t: 1, close: 10 },
+            { t: 2, close: 12 },
+            { t: 3, close: 11 },
+          ],
+        },
+        {
+          symbol: 'ACME',
+          instrumentId: 'c:42',
+          points: [
+            { t: 1, close: 5 },
+            { t: 3, close: 5 },
+          ],
+        },
+      ],
+      '1M',
+    );
+    expect(carried.points.map((p) => p.value)).toEqual([20, 22, 21]);
+    expect(carried.change).toBe(1);
+  });
+
+  test('the range chip is the combined crypto and stock move', async () => {
+    // BTC 100 → 120 (+20). Stock stays 80. Start 180, end 200, change 20, percent 20/180.
+    const history = assembleValueHistory({
+      positions: [coin('BTC', 1), stock(1)],
+      cryptoSeries: [
+        {
+          symbol: 'BTC',
+          points: [
+            { t: 1_000, close: 100 },
+            { t: 2_000, close: 120 },
+          ],
+        },
+      ],
+      stockSeries: [
+        {
+          symbol: 'ACME',
+          instrumentId: 'c:42',
+          points: [
+            { t: 1_000, close: 80 },
+            { t: 2_000, close: 80 },
+          ],
+        },
+      ],
+      quotes: [
+        { symbol: 'BTC', price: 120, changePct: 0 },
+        { symbol: 'ACME', instrumentId: 'c:42', price: 80, changePct: 0 },
+      ],
+      range: '1M',
+      live: { t: 3_000, value: 200 },
+    });
+    expect(history.points[0]).toEqual({ timestamp: 1_000, value: 180 });
+    expect(history.points.at(-1)).toEqual({ timestamp: 3_000, value: 200 });
+    expect(history.change).toBe(20);
+    expect(history.changePct).toBeCloseTo((20 / 180) * 100, 10);
+    expect(history.partial).toBeUndefined();
+    expect(
+      assembleValueHistory({
+        positions: [stock(1)],
+        cryptoSeries: [],
+        stockSeries: [
+          {
+            symbol: 'ACME',
+            instrumentId: 'c:42',
+            points: [
+              { t: 1_000, close: 80 },
+              { t: 2_000, close: 90 },
+            ],
+          },
+        ],
+        quotes: [{ symbol: 'ACME', instrumentId: 'c:42', price: 90, changePct: 0 }],
+        range: '1M',
+        partial: true,
+      }).partial,
+    ).toBe(true);
+    useUiStore.setState({ themeMode: 'dark' });
+    await renderWithProviders(<ChangeChip percent={history.changePct} amount={history.change} testID="chip" />);
+    expect(screen.getByTestId('chip').props.accessibilityLabel).toMatch(/^In rialzo \+20,00\s€ · 11,1%$/);
+  });
+
   test('the day move and the 1D candle move are different numbers', () => {
     const snap = buildSnapshot([], [coin('BTC', 1)], [{ symbol: 'BTC', price: 110, changePct: 10 }], 't');
     const history = assembleValueHistory({

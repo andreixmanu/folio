@@ -38,6 +38,18 @@ export type IbkrCash = {
   amountBase: number | null;
 };
 
+/** One stock/ETF fill. `qty` is signed (buy positive). `t` is epoch seconds, statement clock read as UTC. */
+export type FlexTrade = {
+  symbol: string;
+  conid: string | null;
+  isin: string | null;
+  currency: string;
+  listingExchange: string | null;
+  assetCategory: string;
+  qty: number;
+  t: number;
+};
+
 export type ParsedFlex = {
   /** `YYYY-MM-DD` of the statement (end-of-day values). */
   asOf: string | null;
@@ -45,6 +57,12 @@ export type ParsedFlex = {
   generatedAt: string | null;
   positions: IbkrPosition[];
   cash: IbkrCash[];
+  /**
+   * Stock and ETF trades in the statement. Empty when the Flex query has no Trades
+   * section: quantity history then stays at the current position.
+   * shortcut: splits and transfers are not read. Add them if a chart shows a split as a crash.
+   */
+  trades: FlexTrade[];
 };
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -101,6 +119,54 @@ export function flexTimestamp(v: string | undefined): string | null {
 
 const round = (n: number, dp = 6) => Math.round(n * 10 ** dp) / 10 ** dp;
 
+function signedTradeQty(a: Record<string, string>): number | null {
+  const q = num(a.quantity);
+  if (q === null || q === 0) return null;
+  const side = (a.buySell ?? '').toUpperCase();
+  if (side === 'SELL') return -Math.abs(q);
+  if (side === 'BUY') return Math.abs(q);
+  return q;
+}
+
+/** `dateTime` / `tradeDate` as epoch seconds. The statement has no zone; this reads it as UTC. */
+function tradeTimeSec(a: Record<string, string>): number | null {
+  const stamp = a.dateTime ?? (a.tradeDate ? `${a.tradeDate};${a.tradeTime ?? '000000'}` : undefined);
+  const iso = flexTimestamp(stamp) ?? flexDate(a.tradeDate);
+  if (!iso) return null;
+  const ms = Date.parse(iso.length === 10 ? `${iso}T00:00:00Z` : `${iso}Z`);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function parseTrades(xml: string): FlexTrade[] {
+  let rows = elements(xml, 'Trade');
+  // An order row repeats its executions. Keep the fills when both are present.
+  if (rows.some((r) => (r.levelOfDetail ?? '').toUpperCase() === 'EXECUTION')) {
+    rows = rows.filter((r) => (r.levelOfDetail ?? '').toUpperCase() !== 'ORDER');
+  }
+  const out: FlexTrade[] = [];
+  for (const a of rows) {
+    const symbol = str(a.symbol);
+    const asset = str(a.assetCategory) ?? 'STK';
+    if (!symbol || asset !== 'STK') continue;
+    const side = (a.buySell ?? '').toUpperCase();
+    if (side !== 'BUY' && side !== 'SELL' && !/trade/i.test(a.transactionType ?? '')) continue;
+    const qty = signedTradeQty(a);
+    const t = tradeTimeSec(a);
+    if (qty === null || t === null) continue;
+    out.push({
+      symbol,
+      conid: str(a.conid),
+      isin: str(a.isin) ?? (a.securityIDType === 'ISIN' ? str(a.securityID) : null),
+      currency: str(a.currency) ?? 'EUR',
+      listingExchange: str(a.listingExchange),
+      assetCategory: asset,
+      qty,
+      t,
+    });
+  }
+  return out;
+}
+
 export function parseFlexStatement(xml: string): ParsedFlex {
   if (!/<FlexQueryResponse[\s>]/.test(xml)) throw new Error('not a Flex statement');
   const stmt = elements(xml, 'FlexStatement')[0] ?? {};
@@ -156,6 +222,7 @@ export function parseFlexStatement(xml: string): ParsedFlex {
     generatedAt: flexTimestamp(stmt.whenGenerated),
     positions,
     cash,
+    trades: parseTrades(xml),
   };
 }
 

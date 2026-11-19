@@ -24,6 +24,41 @@ describe('worker price source', () => {
     expect(h.series[0]!.points).toEqual([{ t: 10_000, close: 5 }]);
   });
 
+  test('sends the token and maps IBKR closes and quantities to milliseconds', async () => {
+    process.env.EXPO_PUBLIC_CHAT_TOKEN = 'tok';
+    const src = createWorkerPriceSource('https://api.example');
+    respond(200, {
+      source: 'kraken',
+      range: '1M',
+      series: [],
+      unsupported: [],
+      ibkr: {
+        partial: true,
+        series: [
+          {
+            symbol: 'ACME',
+            instrumentId: 'c:1',
+            points: [{ t: 10, close: 80 }],
+            quantities: [
+              { t: 0, qty: 1 },
+              { t: 5, qty: 2 },
+            ],
+          },
+        ],
+      },
+    });
+    const h = await src.getHistory([], '1M');
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example/history?range=1M');
+    expect(fetchMock.mock.calls[0]![1].headers['X-Folio-Token']).toBe('tok');
+    expect(h.ibkr?.partial).toBe(true);
+    expect(h.ibkr?.series[0]!.points).toEqual([{ t: 10_000, close: 80 }]);
+    expect(h.ibkr?.series[0]!.quantities).toEqual([
+      { t: 0, qty: 1 },
+      { t: 5_000, qty: 2 },
+    ]);
+    delete process.env.EXPO_PUBLIC_CHAT_TOKEN;
+  });
+
   test('surfaces server errors and missing configuration', async () => {
     respond(502, { error: 'Kraken: EService:Unavailable' });
     await expect(createWorkerPriceSource('https://api.example').getQuotes(['BTC'])).rejects.toThrow(

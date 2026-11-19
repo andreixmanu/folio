@@ -66,6 +66,8 @@ export type ValueHistory = {
   points: ValuePoint[];
   change: number;
   changePct: number;
+  /** True when a holding's price history was missing and that line was held flat. */
+  partial?: boolean;
 };
 
 export type AllocationSlice = {
@@ -119,12 +121,23 @@ export type QuotesResult = {
   updatedAt: string;
 };
 
+export type QtyStep = {
+  /** Milliseconds since epoch. `0` means "from the start of the series". */
+  t: number;
+  qty: number;
+};
+
 export type PriceSeries = {
   symbol: string;
   /** Same key as `PriceQuote.instrumentId` when one symbol has two listings. */
   instrumentId?: string;
   /** Close prices; `t` in milliseconds since epoch, ascending. */
   points: { t: number; close: number }[];
+  /**
+   * Share count over time. Absent = the position's current quantity for every point.
+   * Present only when the statement contained trades that change the count.
+   */
+  quantities?: QtyStep[];
 };
 
 export type HistoryResult = {
@@ -132,6 +145,11 @@ export type HistoryResult = {
   range: TimeRange;
   series: PriceSeries[];
   unsupported: string[];
+  /** IBKR EUR history. Set when `/history` was called with the app token. */
+  ibkr?: {
+    partial: boolean;
+    series: PriceSeries[];
+  };
 };
 
 /**

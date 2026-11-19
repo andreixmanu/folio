@@ -84,6 +84,11 @@ function PortfolioHeroImpl({
             <AppText variant="caption" color="textSecondary">
               {RANGE_CAPTION[historyData.range]}
             </AppText>
+            {historyData.partial ? (
+              <AppText variant="caption" color="warning" testID="partial-history">
+                Storico parziale
+              </AppText>
+            ) : null}
           </>
         ) : history.isError ? null : (
           <Skeleton width={148} height={28} radius={theme.radii.pill} />

@@ -33,6 +33,9 @@ migrations_dir = "migrations"
 # IBKR Flex Web Service (GET /positions, read-only). Worker secrets:
 #   npx wrangler secret put IBKR_FLEX_TOKEN
 #   npx wrangler secret put IBKR_FLEX_QUERY_ID
+# GET /history with the app token also prices those holdings (Yahoo chart + Frankfurter
+# ECB FX, no extra secret). Bars are cached in XAI_AUTH. No D1 migration.
+# Include Trades in the Activity Flex query, over a long period, to reconstruct quantities.
 # Device pairing (POST /auth/pair). Hashes land in XAI_AUTH. No D1 migration.
 #   npx wrangler secret put APP_PAIRING_CODE
 #   npx wrangler secret put ALLOW_STATIC_APP_TOKEN   # "0" after the phone is paired

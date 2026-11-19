@@ -6,7 +6,7 @@ import { assembleValueHistory, buildSnapshot, historyWindow } from './portfolio'
 import { queryKeys } from './query-keys';
 import { RANGE_SPECS } from './ranges';
 import { newsSource, priceSources, TANGEM_SOURCE } from './sources';
-import type { AssetClass, NewsCategory, Position, Source, TimeRange } from './types';
+import type { AssetClass, NewsCategory, Position, PriceSeries, Source, TimeRange } from './types';
 import { fetchWallets, mapWalletsToPositions, walletStatusNote } from './wallets';
 
 /** Crypto tickers refresh every 30s while the app is focused (the Worker caches for 30s too). */
@@ -140,24 +140,34 @@ export function usePortfolio() {
 }
 
 /**
- * Value history for a range = current quantities × historical closes (Kraken OHLC for
- * crypto), in EUR. Stocks have no price history yet, so IBKR holdings are a flat line at
- * the statement mark (`markPriceBase`). A quoted coin with no candles is flat too, so it
- * cannot show up as a deposit. `live` pins the last point to the portfolio total only when
- * that total is the same set of holdings. The payload keeps the range it was fetched for,
- * so a range switch does not relabel the previous series.
+ * Value history for a range. Crypto is Kraken OHLC. IBKR stocks/ETFs are the EUR series
+ * on `GET /history` (Yahoo × ECB). When that block is missing, the line stays flat at the
+ * statement mark. A quoted coin with no candles is flat too, so it cannot show up as a
+ * deposit. `live` pins the last point to the portfolio total only when that total is the
+ * same set of holdings. The payload keeps the range it was fetched for, so a range switch
+ * does not relabel the previous series.
  */
 export function useValueHistory(range: TimeRange, live?: { t: number; value: number }) {
   const { positions, ibkr, settled } = usePositions();
   const cryptoSymbols = symbolsOf(positions, 'crypto');
+  const stockIds = positions
+    .filter((p) => p.assetClass === 'stocks')
+    .map((p) => p.instrumentId ?? p.symbol)
+    .sort();
   const cryptoQuotes = useCryptoQuotes(cryptoSymbols, settled);
 
   const query = useQuery({
-    queryKey: queryKeys.history(range, cryptoSymbols),
+    queryKey: queryKeys.history(range, [...cryptoSymbols, ...stockIds]),
     enabled: settled,
     queryFn: async ({ signal }) => {
-      const series = (await priceSources.crypto.getHistory(cryptoSymbols, range, signal)).series;
-      return { range, series };
+      try {
+        const body = await priceSources.crypto.getHistory(cryptoSymbols, range, signal);
+        return { range: body.range, series: body.series, ibkr: body.ibkr };
+      } catch (e) {
+        // Stocks-only: a worker that does not know this request yet still draws the flat marks.
+        if (cryptoSymbols.length === 0) return { range, series: [] as PriceSeries[], ibkr: undefined };
+        throw e;
+      }
     },
     staleTime: RANGE_SPECS[range].staleMs,
     placeholderData: keepPreviousData,
@@ -171,7 +181,13 @@ export function useValueHistory(range: TimeRange, live?: { t: number; value: num
   const data = useMemo(() => {
     if (!payload) return undefined;
     const { start, end } = historyWindow(payload.series, liveT ?? 0, payload.range);
-    const stockSeries = ibkr.data && end > 0 ? ibkrFlatSeries(ibkr.data, start, end) : [];
+    const remote = payload.ibkr;
+    const stockSeries =
+      remote && remote.series.length > 0
+        ? remote.series
+        : ibkr.data && end > 0
+          ? ibkrFlatSeries(ibkr.data, start, end)
+          : [];
     const quotes = [...(quoteData?.quotes ?? []), ...(ibkr.data ? ibkrQuotes(ibkr.data) : [])];
     return assembleValueHistory({
       positions,
@@ -180,6 +196,7 @@ export function useValueHistory(range: TimeRange, live?: { t: number; value: num
       quotes,
       range: payload.range,
       live: liveT && liveValue ? { t: liveT, value: liveValue } : undefined,
+      partial: remote?.partial === true,
     });
   }, [payload, ibkr.data, positions, quoteData, liveT, liveValue]);
 

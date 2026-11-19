@@ -10,7 +10,8 @@ import type { NewsDataSource, PriceSource, Source } from './types';
  *   read-only) + read-only Tangem crypto (`/wallets`).
  * - Crypto prices: REAL, Kraken via the Folio Worker. To add a fallback for coins Kraken
  *   doesn't list: `withFallback(createWorkerPriceSource(url), openMarketSource)`.
- * - Stock prices: IBKR statement marks (EUR via `fxRateToBase`), no intraday feed yet.
+ * - Stock prices: the statement mark for the hero total. The chart uses `/history`
+ *   (Yahoo closes in EUR). A missing history stays on the statement mark.
  * - News: REAL RSS/Atom headlines via the Worker (`GET /news`).
  */
 export const apiBaseUrl = resolveApiBaseUrl();

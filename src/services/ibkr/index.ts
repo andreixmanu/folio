@@ -102,8 +102,9 @@ export function ibkrQuotes(res: IbkrPositionsResponse): PriceQuote[] {
 }
 
 /**
- * No historical stock prices yet: each IBKR symbol is a flat series at its last mark from
+ * Fallback when `/history` has no IBKR series: a flat line at the statement mark from
  * `startMs` to `endMs` (pass 0 as start to span whatever window the crypto series define).
+ * A flat line adds nothing to the euro change.
  */
 export function ibkrFlatSeries(res: IbkrPositionsResponse, startMs: number, endMs: number): PriceSeries[] {
   return ibkrQuotes(res).map((q) => ({

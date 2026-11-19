@@ -1,5 +1,6 @@
+import { getAppToken } from '../auth/token';
 import { ApiError, getJson } from '../api/client';
-import type { HistoryResult, PriceSource, QuotesResult, TimeRange } from '../types';
+import type { HistoryResult, PriceSeries, PriceSource, QuotesResult, TimeRange } from '../types';
 
 type WorkerQuotes = {
   source: string;
@@ -8,12 +9,25 @@ type WorkerQuotes = {
   unsupported: string[];
 };
 
+type WorkerBar = { symbol: string; instrumentId?: string; points: { t: number; close: number }[]; quantities?: { t: number; qty: number }[] };
+
 type WorkerHistory = {
   source: string;
   range: TimeRange;
-  series: { symbol: string; points: { t: number; close: number }[] }[];
+  series: WorkerBar[];
   unsupported: string[];
+  ibkr?: { partial: boolean; series: WorkerBar[] };
 };
+
+function mapSeries(series: WorkerBar[]): PriceSeries[] {
+  return series.map((s) => ({
+    symbol: s.symbol,
+    ...(s.instrumentId ? { instrumentId: s.instrumentId } : {}),
+    // Worker uses seconds (like Kraken); the app uses milliseconds.
+    points: s.points.map((p) => ({ t: p.t * 1000, close: p.close })),
+    ...(s.quantities ? { quantities: s.quantities.map((q) => ({ t: q.t * 1000, qty: q.qty })) } : {}),
+  }));
+}
 
 /** Price source backed by the Folio Worker (`/prices`, `/history`), which proxies Kraken. */
 export function createWorkerPriceSource(baseUrl: string | null): PriceSource {
@@ -34,20 +48,22 @@ export function createWorkerPriceSource(baseUrl: string | null): PriceSource {
       };
     },
     async getHistory(symbols, range, signal): Promise<HistoryResult> {
-      if (symbols.length === 0) return { source: 'kraken', range, series: [], unsupported: [] };
-      const body = await getJson<WorkerHistory>(
-        url(`/history?symbols=${symbols.join(',')}&range=${range}`),
-        { signal },
-      );
+      const token = await getAppToken().catch(() => '');
+      // No coins and no token: nothing to ask. Stocks then stay on the statement mark.
+      if (symbols.length === 0 && !token) return { source: 'kraken', range, series: [], unsupported: [] };
+      const query = symbols.length ? `symbols=${symbols.join(',')}&` : '';
+      const body = await getJson<WorkerHistory>(url(`/history?${query}range=${range}`), {
+        signal,
+        // A cold IBKR history fans out to Yahoo. The cached path is a few KV reads.
+        timeoutMs: 20_000,
+        headers: token ? { 'X-Folio-Token': token } : undefined,
+      });
       return {
         source: body.source,
         range: body.range,
         unsupported: body.unsupported,
-        // Worker uses seconds (like Kraken); the app uses milliseconds.
-        series: body.series.map((s) => ({
-          symbol: s.symbol,
-          points: s.points.map((p) => ({ t: p.t * 1000, close: p.close })),
-        })),
+        series: mapSeries(body.series),
+        ...(body.ibkr ? { ibkr: { partial: body.ibkr.partial, series: mapSeries(body.ibkr.series) } } : {}),
       };
     },
   };
