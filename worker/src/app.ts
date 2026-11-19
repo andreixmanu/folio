@@ -8,6 +8,7 @@ import { handleChat } from "./chat";
 import type { Env } from "./env";
 import { FlexError, getPositions } from "./ibkr";
 import { loadIbkrHistory } from "./ibkr/history";
+import { loadIbkrQuotes } from "./ibkr/quotes";
 import { fetchQuotes, fetchSeries, KrakenError, type Fetcher } from "./kraken";
 import {
   defaultFetchLogo,
@@ -105,6 +106,7 @@ export function createApp(deps: AppDeps = {}) {
         "/chat",
         "/wallets",
         "/positions",
+        "/ibkr/quotes",
         "/bank/*",
         "/auth/pair",
       ],
@@ -359,6 +361,32 @@ export function createApp(deps: AppDeps = {}) {
     });
     c.header("Cache-Control", "private, max-age=60");
     return c.json(body);
+  });
+
+  /**
+   * GET /ibkr/quotes — latest EUR price and day move for each Flex stock/ETF.
+   * Yahoo (delayed is fine) × the latest ECB rate. Private, same token as `/positions`.
+   */
+  app.get("/ibkr/quotes", async (c) => {
+    const denied = await requireAppToken(c.env, c.req.header("X-Folio-Token") ?? "");
+    if (denied) return denied;
+    try {
+      const book = await loadIbkrQuotes(c.env, {
+        fetch: fetchImpl,
+        now,
+        sleep,
+        delaysMs: deps.flexDelaysMs,
+        waitUntil: (promise) => {
+          c.executionCtx.waitUntil(promise);
+        },
+      });
+      if (!book) return c.json({ error: "ibkr_not_configured" }, 503);
+      c.header("Cache-Control", `private, max-age=${book.ttlSec}`);
+      return c.json(book);
+    } catch (e) {
+      const msg = e instanceof FlexError ? e.message : "IBKR non raggiungibile";
+      return c.json({ error: msg }, 502);
+    }
   });
 
   /** GET /positions — IBKR open positions from the Flex Web Service (read-only, cached ~8h). */

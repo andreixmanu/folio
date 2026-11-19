@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react-native';
 
 import { ChangeChip } from '@/components/ui/change-chip';
 import { downsampleLttb } from '@/lib/downsample';
-import { assembleValueHistory, buildSnapshot, buildValueHistory, valueChange } from '@/services/portfolio';
+import { assembleValueHistory, buildSnapshot, buildValueHistory, holdingDayChange, valueChange } from '@/services/portfolio';
 import type { Position, PriceQuote, PriceSeries } from '@/services/types';
 import { darkColors } from '@/theme/colors';
 
@@ -70,6 +70,7 @@ describe('day change', () => {
     expect(snap.totalValue).toBe(485);
     expect(snap.dayChange).toBe(-15);
     expect(snap.dayChangePct).toBe(-3);
+    expect(snap.holdings.reduce((sum, h) => sum + holdingDayChange(h.value, h.changePct), 0)).toBe(snap.dayChange);
   });
 
   test('rounds the euro move to the cent before the percent', () => {
@@ -396,7 +397,8 @@ describe('range change', () => {
     expect(screen.getByTestId('chip').props.accessibilityLabel).toMatch(/^In rialzo \+20,00\s€ · 11,1%$/);
   });
 
-  test('the day move and the 1D candle move are different numbers', () => {
+  test('1D ends on the hero total and the chip equals the sum of the day moves', () => {
+    // BTC previous is 100 (10% under 110). The candle opened at 90; 1D still starts at 100.
     const snap = buildSnapshot([], [coin('BTC', 1)], [{ symbol: 'BTC', price: 110, changePct: 10 }], 't');
     const history = assembleValueHistory({
       positions: [coin('BTC', 1)],
@@ -416,9 +418,32 @@ describe('range change', () => {
     });
     expect(snap.dayChange).toBe(10);
     expect(snap.dayChangePct).toBeCloseTo(10, 8);
-    expect(history.change).toBe(20);
-    expect(history.changePct).toBeCloseTo((20 / 90) * 100, 10);
-    expect(history.change).not.toBe(snap.dayChange);
+    expect(history.points.at(-1)!.value).toBe(snap.totalValue);
+    expect(history.points[0]!.value).toBe(100);
+    expect(history.change).toBe(snap.dayChange);
+    expect(history.changePct).toBeCloseTo(snap.dayChangePct, 8);
+    expect(history.change).toBe(history.points.at(-1)!.value - history.points[0]!.value);
+  });
+
+  test('a stock day move uses the live EUR price against the previous close', () => {
+    // 4 × 88 EUR, +10% → previous 80. Move 4 × 8 = 32. No candle: the line is that move.
+    const quotes: PriceQuote[] = [{ symbol: 'ACME', instrumentId: 'c:42', price: 88, changePct: 10 }];
+    const positions = [stock(4)];
+    const snap = buildSnapshot([], positions, quotes, 't');
+    const history = assembleValueHistory({
+      positions,
+      cryptoSeries: [],
+      stockSeries: [],
+      quotes,
+      range: '1D',
+      live: { t: 5_000, value: snap.totalValue },
+    });
+    expect(snap.totalValue).toBe(352);
+    expect(snap.dayChange).toBe(32);
+    expect(snap.holdings.map((h) => [h.value, holdingDayChange(h.value, h.changePct)])).toEqual([[352, 32]]);
+    expect(history.points.at(-1)!.value).toBe(snap.totalValue);
+    expect(history.change).toBe(snap.dayChange);
+    expect(history.points[0]!.value).toBe(320);
   });
 
   test('empty, a single point, and a zero start', () => {

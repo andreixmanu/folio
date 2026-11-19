@@ -88,9 +88,31 @@ export function mapIbkrToPositions(res: IbkrPositionsResponse): Position[] {
   }));
 }
 
+/** Latest market print for the Flex book (`GET /ibkr/quotes`). Prices are already EUR. */
+export type IbkrLiveQuotes = {
+  source: 'yahoo';
+  fx: 'ecb';
+  updatedAt: string;
+  partial: boolean;
+  /** `closed` outside the session, `delayed` when the print is late, otherwise null. */
+  hint: 'closed' | 'delayed' | null;
+  ttlSec: number;
+  quotes: { symbol: string; instrumentId: string; price: number; changePct: number; fallback?: boolean }[];
+};
+
+export async function fetchIbkrQuotes(signal?: AbortSignal): Promise<IbkrLiveQuotes> {
+  const base = resolveApiBaseUrl();
+  if (!base) throw new ApiError('API non configurata (EXPO_PUBLIC_API_URL)');
+  return getJson<IbkrLiveQuotes>(`${base}/ibkr/quotes`, {
+    signal,
+    timeoutMs: 12_000,
+    headers: { 'X-Folio-Token': await getAppToken() },
+  });
+}
+
 /**
- * EUR quotes from the statement marks (`markPrice × fxRateToBase`). Flex has no intraday
- * change, so `changePct` is 0 until a stock price feed exists.
+ * EUR quotes from the statement marks (`markPrice × fxRateToBase`). Used when the
+ * live feed is missing. `changePct` is 0: a statement has no previous close.
  */
 export function ibkrQuotes(res: IbkrPositionsResponse): PriceQuote[] {
   const quotes: PriceQuote[] = [];
@@ -99,6 +121,32 @@ export function ibkrQuotes(res: IbkrPositionsResponse): PriceQuote[] {
     quotes.push({ symbol: p.symbol, instrumentId: instrumentKey(p), price, changePct: 0 });
   }
   return quotes;
+}
+
+/**
+ * Live EUR quotes when the feed has them. A miss keeps that line's statement mark
+ * and flags the book partial. A mark of 0 is left out — it is not a position worth nothing.
+ */
+export function mergeIbkrQuotes(
+  res: IbkrPositionsResponse,
+  live: IbkrLiveQuotes | undefined,
+  liveFailed: boolean,
+): { quotes: PriceQuote[]; partial: boolean } {
+  const marks = ibkrQuotes(res);
+  if (!live) return { quotes: marks, partial: liveFailed && marks.length > 0 };
+  const byId = new Map(live.quotes.filter((q) => q.instrumentId && q.price > 0).map((q) => [q.instrumentId, q]));
+  const quotes: PriceQuote[] = [];
+  let partial = live.partial;
+  for (const mark of marks) {
+    const quote = mark.instrumentId ? byId.get(mark.instrumentId) : undefined;
+    if (quote) {
+      quotes.push({ symbol: mark.symbol, instrumentId: mark.instrumentId, price: quote.price, changePct: quote.changePct });
+      continue;
+    }
+    partial = true;
+    if (mark.price > 0) quotes.push(mark);
+  }
+  return { quotes, partial };
 }
 
 /**

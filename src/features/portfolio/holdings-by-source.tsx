@@ -11,6 +11,7 @@ import {
   RowSeparator,
 } from '@/components/ui';
 import { formatMoney, formatPercent, formatQuantity, MASK } from '@/lib/format';
+import { holdingDayChange } from '@/services/portfolio';
 import type { PortfolioSnapshot } from '@/services/types';
 import { useBalancesHidden } from '@/store/ui-store';
 import { useTheme } from '@/theme';
@@ -86,7 +87,14 @@ export function HoldingsBySource({
                 title={h.name}
                 subtitle={`${masked ? MASK : formatQuantity(h.quantity)} ${h.symbol}`}
                 value={masked ? MASK : formatMoney(h.value)}
-                trailing={<ChangeChip percent={h.changePct} size="sm" variant="plain" />}
+                trailing={
+                  <ChangeChip
+                    percent={h.changePct}
+                    amount={holdingDayChange(h.value, h.changePct)}
+                    size="sm"
+                    variant="plain"
+                  />
+                }
                 onPress={() => {}}
                 testID={`holding-${h.id}`}
               />

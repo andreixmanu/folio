@@ -1,5 +1,6 @@
 import {
   fetchIbkrPositions,
+  fetchIbkrQuotes,
   formatAsOf,
   ibkrFlatSeries,
   ibkrQuotes,
@@ -7,6 +8,7 @@ import {
   ibkrStatusNote,
   instrumentKey,
   mapIbkrToPositions,
+  mergeIbkrQuotes,
   prettyName,
   type IbkrPositionsResponse,
 } from '@/services/ibkr';
@@ -41,6 +43,34 @@ describe('ibkr mapping', () => {
       ['ibkr-42', 'ACME', 'stock', 4],
     ]);
     expect(p[1]!.name).toBe('Acme Corp');
+  });
+
+  test('live quotes replace the mark; a miss keeps it and flags the total partial', () => {
+    const live = {
+      source: 'yahoo' as const,
+      fx: 'ecb' as const,
+      updatedAt: 't',
+      partial: false,
+      hint: 'closed' as const,
+      ttlSec: 900,
+      quotes: [{ symbol: 'VWCE', instrumentId: 'c:vwce', price: 140, changePct: 2, fallback: false }],
+    };
+    const merged = mergeIbkrQuotes(RES, live, false);
+    expect(merged.partial).toBe(true);
+    expect(merged.quotes).toEqual([
+      { symbol: 'VWCE', instrumentId: 'c:vwce', price: 140, changePct: 2 },
+      { symbol: 'ACME', instrumentId: 'c:42', price: 90, changePct: 0 },
+    ]);
+    const failed = mergeIbkrQuotes(RES, undefined, true);
+    expect(failed.partial).toBe(true);
+    expect(failed.quotes.map((q) => q.price)).toEqual([132.86, 90]);
+    const zero = mergeIbkrQuotes(
+      { ...RES, positions: [{ ...USD_ROW, markPriceBase: 0, valueBase: 0 }] },
+      { ...live, quotes: [], partial: true },
+      false,
+    );
+    expect(zero.quotes).toEqual([]);
+    expect(zero.partial).toBe(true);
   });
 
   test('quotes are EUR marks via fxRateToBase and value matches the statement', () => {
@@ -132,6 +162,25 @@ describe('fetchIbkrPositions', () => {
     expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example/positions');
     expect(fetchMock.mock.calls[0]![1].headers['X-Folio-Token']).toBe('tok');
     expect(body.positions).toHaveLength(5);
+  });
+
+  test('GET /ibkr/quotes with the app token', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          source: 'yahoo',
+          partial: false,
+          hint: null,
+          ttlSec: 90,
+          quotes: [{ symbol: 'VWCE', instrumentId: 'c:vwce', price: 140, changePct: 1 }],
+        }),
+    });
+    const body = await fetchIbkrQuotes();
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example/ibkr/quotes');
+    expect(fetchMock.mock.calls[0]![1].headers['X-Folio-Token']).toBe('tok');
+    expect(body.quotes[0]!.price).toBe(140);
   });
 
   test('503 surfaces as an error (no mock fallback)', async () => {

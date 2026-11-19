@@ -21,6 +21,12 @@ describe('portfolio query cache', () => {
       unsupported: [],
       updatedAt: 't',
     });
+    saved.setQueryData(['quotes', 'stocks', 'c:vwce'], {
+      source: 'yahoo',
+      partial: false,
+      hint: null,
+      quotes: [{ symbol: 'VWCE', instrumentId: 'c:vwce', price: 140, changePct: 1 }],
+    });
     saved.setQueryData(['history', '1W', 'BTC'], {
       range: '1W',
       series: [{ symbol: 'BTC', points: [{ t: 1, close: 90 }, { t: 2, close: 100 }] }],
@@ -33,6 +39,9 @@ describe('portfolio query cache', () => {
     expect(restored.getQueryData(['wallets'])).toEqual({ updatedAt: 't', source: 'tangem', wallets: [] });
     expect(restored.getQueryData(['quotes', 'crypto', 'BTC'])).toMatchObject({
       quotes: [{ symbol: 'BTC', price: 100, changePct: 1 }],
+    });
+    expect(restored.getQueryData(['quotes', 'stocks', 'c:vwce'])).toMatchObject({
+      quotes: [{ symbol: 'VWCE', price: 140, changePct: 1 }],
     });
     expect(restored.getQueryData(['history', '1W', 'BTC'])).toMatchObject({ range: '1W' });
     expect(restored.getQueryData(['news', 'all'])).toBeUndefined();

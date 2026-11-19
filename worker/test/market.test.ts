@@ -12,7 +12,9 @@ import {
   toEur,
 } from '../src/market/series';
 import { parseFx } from '../src/market/fx';
-import { pickSearchHit, priceScale, yahooSymbol } from '../src/market/yahoo';
+import { parseYahooSpark, pickSearchHit, priceScale, yahooSymbol } from '../src/market/yahoo';
+import { buildQuoteBook, quoteTiming, scaleHit, type QuoteHit } from '../src/ibkr/quotes';
+import type { IbkrPosition } from '../src/ibkr/parse';
 
 import { candle } from './fixtures';
 import { MemoryKv } from './memory-kv';
@@ -198,5 +200,155 @@ describe('GET /history IBKR block', () => {
     expect(body.ibkr).toBeUndefined();
     expect(body.series.map((s) => s.symbol)).toEqual(['BTC']);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+function position(partial: Partial<IbkrPosition> & Pick<IbkrPosition, 'symbol' | 'currency' | 'markPriceBase'>): IbkrPosition {
+  return {
+    description: partial.symbol,
+    isin: partial.isin ?? null,
+    conid: partial.conid ?? '1',
+    assetCategory: 'STK',
+    subCategory: null,
+    listingExchange: partial.listingExchange ?? 'NASDAQ',
+    quantity: partial.quantity ?? 1,
+    markPrice: partial.markPriceBase,
+    positionValue: partial.markPriceBase,
+    costBasisPrice: null,
+    costBasisMoney: null,
+    fxRateToBase: 1,
+    unrealizedPnl: null,
+    valueBase: partial.markPriceBase,
+    reportDate: null,
+    ...partial,
+  };
+}
+
+describe('IBKR live quotes', () => {
+  const NOW = MONDAY * 1000;
+
+  test('FX, day move, fallback, and a missing mark is not zero', () => {
+    const hits = new Map<string, QuoteHit>([
+      ['c:222', { price: 110, previous: 100, time: MONDAY - 1_000, sessionStart: MONDAY - 3_600, sessionEnd: MONDAY + 3_600 }],
+    ]);
+    const book = buildQuoteBook(
+      [
+        position({ symbol: 'ACME', conid: '222', currency: 'USD', markPriceBase: 90, quantity: 4 }),
+        position({ symbol: 'XNAS', conid: '111', currency: 'EUR', listingExchange: 'IBIS2', markPriceBase: 50.5 }),
+        position({ symbol: 'GONE', conid: '0', currency: 'EUR', markPriceBase: 0 }),
+      ],
+      hits,
+      (ccy) => (ccy.toUpperCase() === 'USD' ? 0.8 : undefined),
+      NOW,
+    );
+    // 110 USD × 0.8 = 88 EUR. (110 − 100) / 100 = 10%. The FX cancels in the percent.
+    expect(book.quotes.find((q) => q.symbol === 'ACME')).toMatchObject({ price: 88, changePct: 10, fallback: false });
+    expect(book.quotes.find((q) => q.symbol === 'XNAS')).toMatchObject({ price: 50.5, changePct: 0, fallback: true });
+    expect(book.quotes.find((q) => q.symbol === 'GONE')).toBeUndefined();
+    expect(book.partial).toBe(true);
+    expect(book.hint).toBe('delayed');
+    expect(book.ttlSec).toBe(90);
+    expect(book.quotes.reduce((sum, q) => sum + (q.price > 0 ? 0 : 1), 0)).toBe(0);
+
+    expect(quoteTiming(MONDAY + 10_000, [{ sessionStart: MONDAY - 3_600, sessionEnd: MONDAY, time: MONDAY }])).toEqual({
+      hint: 'closed',
+      ttlSec: 15 * 60,
+    });
+    expect(quoteTiming(MONDAY, [{ sessionStart: MONDAY - 60, sessionEnd: MONDAY + 60, time: MONDAY }])).toEqual({
+      hint: null,
+      ttlSec: 90,
+    });
+    // London pence → pounds before FX. 10000 GBp × 0.01 = 100 GBP.
+    expect(scaleHit({ symbol: 'VOD.L', currency: 'GBp', price: 10_000, previousClose: 9_900, marketTime: 1, sessionStart: 1, sessionEnd: 2 }, 'GBP')).toMatchObject({
+      price: 100,
+      previous: 99,
+    });
+    expect(scaleHit({ symbol: 'X', currency: 'USD', price: 1, previousClose: 1, marketTime: 0, sessionStart: 0, sessionEnd: 0 }, 'EUR')).toBeNull();
+    expect(parseYahooSpark({ spark: { result: [{ symbol: 'ACME', response: [{ meta: { currency: 'USD', regularMarketPrice: 110, chartPreviousClose: 100, symbol: 'ACME' } }] }] } })).toEqual([
+      { symbol: 'ACME', currency: 'USD', price: 110, previousClose: 100, marketTime: 0, sessionStart: 0, sessionEnd: 0 },
+    ]);
+  });
+
+  test('GET /ibkr/quotes prices the book, falls back, and serves the cache', async () => {
+    const XML = `<FlexQueryResponse queryName="Folio" type="AF"><FlexStatements count="1">
+      <FlexStatement accountId="U999" fromDate="20260101" toDate="20261116" whenGenerated="20261117;084623">
+      <OpenPositions>
+        <OpenPosition currency="USD" fxRateToBase="0.9" assetCategory="STK" symbol="ACME" description="ACME" conid="222" isin="US0000000002" listingExchange="NASDAQ" position="4" markPrice="100" positionValue="400" levelOfDetail="SUMMARY" />
+        <OpenPosition currency="EUR" fxRateToBase="1" assetCategory="STK" symbol="XNAS" description="X" conid="111" isin="IE0000000001" listingExchange="IBIS2" position="10" markPrice="50.5" positionValue="505" levelOfDetail="SUMMARY" />
+      </OpenPositions>
+      </FlexStatement></FlexStatements></FlexQueryResponse>`;
+    const SEND = `<FlexStatementResponse><Status>Success</Status><ReferenceCode>999</ReferenceCode><Url>https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement</Url></FlexStatementResponse>`;
+    const fetch = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes('SendRequest')) return new Response(SEND, { status: 200 });
+      if (u.includes('GetStatement')) return new Response(XML, { status: 200 });
+      if (u.includes('frankfurter')) {
+        return new Response(JSON.stringify({ base: 'EUR', rates: { '2026-11-16': { USD: 1.25 } } }), { status: 200 });
+      }
+      if (u.includes('/v1/finance/search')) {
+        const q = new URL(u).searchParams.get('q');
+        const quotes = q === 'US0000000002' ? [{ symbol: 'ACME', quoteType: 'EQUITY' }] : [];
+        return new Response(JSON.stringify({ quotes }), { status: 200 });
+      }
+      if (u.includes('/finance/spark')) {
+        return new Response(JSON.stringify({
+          spark: {
+            result: [{
+              symbol: 'ACME',
+              response: [{
+                meta: {
+                  symbol: 'ACME',
+                  currency: 'USD',
+                  regularMarketPrice: 110,
+                  chartPreviousClose: 100,
+                  regularMarketTime: MONDAY - 1_000,
+                  currentTradingPeriod: { regular: { start: MONDAY - 3_600, end: MONDAY + 3_600 } },
+                },
+              }],
+            }],
+          },
+        }), { status: 200 });
+      }
+      if (u.includes('/chart/')) return new Response('missing', { status: 404 });
+      return new Response('unexpected', { status: 500 });
+    });
+    const kv = new MemoryKv();
+    const env = { XAI_AUTH: kv as unknown as KVNamespace, APP_CHAT_TOKEN: 'local-dev-token', IBKR_FLEX_TOKEN: 'tok', IBKR_FLEX_QUERY_ID: '123' } as Env;
+    const app = createApp({ fetch: fetch as never, now: () => NOW, sleep: async () => undefined, flexDelaysMs: [0] });
+    const denied = await app.request('/ibkr/quotes', {}, env);
+    expect(denied.status).toBe(401);
+
+    const res = await app.request('/ibkr/quotes', { headers: { 'X-Folio-Token': 'local-dev-token' } }, env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toMatch(/private/);
+    const body = (await res.json()) as {
+      partial: boolean;
+      hint: string | null;
+      quotes: { symbol: string; instrumentId: string; price: number; changePct: number; fallback: boolean }[];
+    };
+    expect(body.partial).toBe(true);
+    expect(body.hint).toBe('delayed');
+    const acme = body.quotes.find((q) => q.symbol === 'ACME')!;
+    const xnas = body.quotes.find((q) => q.symbol === 'XNAS')!;
+    expect(acme).toMatchObject({ instrumentId: 'c:222', price: 88, changePct: 10, fallback: false });
+    expect(xnas).toMatchObject({ instrumentId: 'c:111', price: 50.5, changePct: 0, fallback: true });
+    expect(JSON.stringify(body)).not.toContain('U999');
+
+    const calls = fetch.mock.calls.length;
+    const again = await app.request('/ibkr/quotes', { headers: { 'X-Folio-Token': 'local-dev-token' } }, env);
+    expect(again.status).toBe(200);
+    expect(fetch.mock.calls.length).toBe(calls);
+
+    // Past the open-session TTL, a dead Yahoo keeps the last print instead of the statement.
+    const later = createApp({ fetch: fetch as never, now: () => NOW + 120_000, sleep: async () => undefined, flexDelaysMs: [0] });
+    fetch.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.includes('finance')) return new Response('down', { status: 500 });
+      return new Response('no', { status: 500 });
+    });
+    const stale = await later.request('/ibkr/quotes', { headers: { 'X-Folio-Token': 'local-dev-token' } }, env);
+    expect(stale.status).toBe(200);
+    const staleBody = (await stale.json()) as { quotes: { symbol: string; price: number; fallback: boolean }[] };
+    expect(staleBody.quotes.find((q) => q.symbol === 'ACME')).toMatchObject({ price: 88, fallback: false });
   });
 });

@@ -4,6 +4,7 @@ import { carryCloses, type Point } from './series';
 
 const CHART = 'https://query1.finance.yahoo.com/v8/finance/chart';
 const SEARCH = 'https://query1.finance.yahoo.com/v1/finance/search';
+const SPARK = 'https://query1.finance.yahoo.com/v7/finance/spark';
 
 /** IBKR `listingExchange` → Yahoo suffix. Empty string is a US listing. */
 const SUFFIX: Record<string, string> = {
@@ -43,6 +44,19 @@ const SUFFIX: Record<string, string> = {
 };
 
 export type YahooChart = { currency: string; points: Point[] };
+
+/** Latest print from a 1d spark/chart meta. `previousClose` is the prior session, not the range start. */
+export type YahooQuote = {
+  symbol: string;
+  currency: string;
+  price: number;
+  previousClose: number;
+  /** Exchange print time, epoch seconds. 0 when Yahoo omitted it. */
+  marketTime: number;
+  /** Regular session bounds, epoch seconds. 0 when the session is unknown. */
+  sessionStart: number;
+  sessionEnd: number;
+};
 
 /** Yahoo ticker from the listing. `null` when the venue is unknown (try the ISIN search). */
 export function yahooSymbol(p: { symbol: string; listingExchange: string | null; currency: string }): string | null {
@@ -85,6 +99,52 @@ export function pickSearchHit(
   return (exact ?? hits[0])?.symbol ?? null;
 }
 
+type YahooMeta = {
+  symbol?: string;
+  currency?: string;
+  regularMarketPrice?: number;
+  chartPreviousClose?: number;
+  regularMarketTime?: number;
+  currentTradingPeriod?: { regular?: { start?: number; end?: number } };
+};
+
+function quoteFromMeta(meta: YahooMeta, fallbackSymbol: string): YahooQuote | null {
+  const price = meta.regularMarketPrice;
+  if (typeof price !== 'number' || !(price > 0) || !meta.currency) return null;
+  const previous = meta.chartPreviousClose;
+  const regular = meta.currentTradingPeriod?.regular;
+  return {
+    symbol: meta.symbol || fallbackSymbol,
+    currency: meta.currency,
+    price,
+    previousClose: typeof previous === 'number' && previous > 0 ? previous : 0,
+    marketTime: typeof meta.regularMarketTime === 'number' ? meta.regularMarketTime : 0,
+    sessionStart: typeof regular?.start === 'number' ? regular.start : 0,
+    sessionEnd: typeof regular?.end === 'number' ? regular.end : 0,
+  };
+}
+
+/** Batch quote meta. A symbol Yahoo drops is simply absent — never a zero price. */
+export function parseYahooSpark(body: unknown): YahooQuote[] {
+  const result = (body as { spark?: { result?: unknown } } | null)?.spark?.result;
+  if (!Array.isArray(result)) return [];
+  const out: YahooQuote[] = [];
+  for (const item of result) {
+    const row = item as { symbol?: string; response?: unknown };
+    const response = row.response;
+    const first = Array.isArray(response) ? response[0] : response;
+    const meta = (first as { meta?: YahooMeta } | null)?.meta;
+    const quote = meta ? quoteFromMeta(meta, row.symbol ?? '') : null;
+    if (quote) out.push(quote);
+  }
+  return out;
+}
+
+export function parseYahooQuote(body: unknown, symbol: string): YahooQuote | null {
+  const meta = (body as { chart?: { result?: { meta?: YahooMeta }[] | null } } | null)?.chart?.result?.[0]?.meta;
+  return meta ? quoteFromMeta(meta, symbol) : null;
+}
+
 export function parseYahooChart(body: unknown): YahooChart | null {
   const result = (body as { chart?: { result?: unknown[] | null } } | null)?.chart?.result?.[0] as
     | {
@@ -120,6 +180,19 @@ export async function fetchYahooSearch(fetchImpl: FetchImpl, isin: string, timeo
   );
   const quotes = (body as { quotes?: { symbol?: string; quoteType?: string }[] } | null)?.quotes;
   return Array.isArray(quotes) ? quotes : [];
+}
+
+export async function fetchYahooSpark(fetchImpl: FetchImpl, symbols: readonly string[], timeoutMs: number): Promise<YahooQuote[]> {
+  const list = [...new Set(symbols.filter(Boolean))];
+  if (list.length === 0) return [];
+  const url = `${SPARK}?symbols=${list.map((s) => encodeURIComponent(s)).join(',')}&range=1d&interval=1d`;
+  return parseYahooSpark(await getJson(fetchImpl, url, timeoutMs));
+}
+
+/** One listing, used when the batch left it out. `range=1d` makes `chartPreviousClose` the prior session. */
+export async function fetchYahooQuote(fetchImpl: FetchImpl, symbol: string, timeoutMs: number): Promise<YahooQuote | null> {
+  const url = `${CHART}/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
+  return parseYahooQuote(await getJson(fetchImpl, url, timeoutMs), symbol);
 }
 
 export async function fetchYahooChart(

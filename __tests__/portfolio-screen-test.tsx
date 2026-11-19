@@ -4,7 +4,7 @@ import PortfolioScreen from '@/app/(invest)/portfolio';
 import { HoldingsBySource } from '@/features/portfolio/holdings-by-source';
 import { buildSnapshot } from '@/services/portfolio';
 import { priceSources, TANGEM_SOURCE } from '@/services/sources';
-import { fetchIbkrPositions } from '@/services/ibkr';
+import { fetchIbkrPositions, fetchIbkrQuotes, ibkrQuotes } from '@/services/ibkr';
 import { useUiStore } from '@/store/ui-store';
 import { fetchWallets, type WalletsResponse } from '@/services/wallets';
 
@@ -27,7 +27,7 @@ jest.mock('@/services/wallets', () => {
 
 jest.mock('@/services/ibkr', () => {
   const actual = jest.requireActual<typeof import('@/services/ibkr')>('@/services/ibkr');
-  return { ...actual, fetchIbkrPositions: jest.fn() };
+  return { ...actual, fetchIbkrPositions: jest.fn(), fetchIbkrQuotes: jest.fn() };
 });
 
 jest.mock('@/services/sources', () => {
@@ -57,6 +57,7 @@ jest.mock('@/services/sources', () => {
 
 const fetchWalletsMock = fetchWallets as jest.MockedFunction<typeof fetchWallets>;
 const fetchIbkrMock = fetchIbkrPositions as jest.MockedFunction<typeof fetchIbkrPositions>;
+const fetchIbkrQuotesMock = fetchIbkrQuotes as jest.MockedFunction<typeof fetchIbkrQuotes>;
 const getQuotesMock = priceSources.crypto.getQuotes as jest.Mock;
 
 const walletsOk: WalletsResponse = {
@@ -97,6 +98,22 @@ describe('PortfolioScreen wallets', () => {
     fetchWalletsMock.mockReset();
     fetchIbkrMock.mockReset();
     fetchIbkrMock.mockResolvedValue(IBKR_FIXTURE);
+    fetchIbkrQuotesMock.mockReset();
+    fetchIbkrQuotesMock.mockResolvedValue({
+      source: 'yahoo',
+      fx: 'ecb',
+      updatedAt: 't',
+      partial: false,
+      hint: null,
+      ttlSec: 90,
+      quotes: ibkrQuotes(IBKR_FIXTURE).map((q) => ({
+        symbol: q.symbol,
+        instrumentId: q.instrumentId ?? q.symbol,
+        price: q.price,
+        changePct: 1,
+        fallback: false,
+      })),
+    });
     getQuotesMock.mockReset();
     getQuotesMock.mockImplementation(async (symbols: string[]) => ({
       source: 'kraken',
@@ -117,6 +134,29 @@ describe('PortfolioScreen wallets', () => {
     expect(screen.getByTestId('range-1W').props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByText('Tutto')).toBeTruthy();
     expect(screen.getByText('ultima settimana')).toBeTruthy();
+    unmount();
+  });
+
+  test('shows a delayed-price hint when the live feed says so', async () => {
+    fetchWalletsMock.mockResolvedValue(walletsOk);
+    fetchIbkrQuotesMock.mockResolvedValue({
+      source: 'yahoo',
+      fx: 'ecb',
+      updatedAt: 't',
+      partial: false,
+      hint: 'delayed',
+      ttlSec: 90,
+      quotes: ibkrQuotes(IBKR_FIXTURE).map((q) => ({
+        symbol: q.symbol,
+        instrumentId: q.instrumentId ?? q.symbol,
+        price: q.price,
+        changePct: 1,
+        fallback: false,
+      })),
+    });
+    const { unmount } = await renderWithProviders(<PortfolioScreen />);
+    await waitFor(() => expect(screen.getByTestId('price-hint')).toBeTruthy());
+    expect(screen.getByText('Prezzi ritardati')).toBeTruthy();
     unmount();
   });
 

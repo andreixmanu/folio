@@ -44,20 +44,22 @@ export type IbkrHistory = {
   series: IbkrHistorySeries[];
 };
 
-type Deps = FlexDeps & {
+export type MarketDeps = FlexDeps & {
   waitUntil?: (promise: Promise<unknown>) => void;
 };
+
+type Deps = MarketDeps;
 
 type RawCache = { at: number; points: Point[] };
 type SymCache = { at: number; symbol: string | null };
 type FxCache = { at: number; start: string; rates: Record<string, Record<string, number>> };
 
-function kvNamespace(env: Env): KVNamespace | undefined {
+export function kvNamespace(env: Env): KVNamespace | undefined {
   const kv = env.XAI_AUTH as KVNamespace | undefined;
   return kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : undefined;
 }
 
-async function kvGet<T>(kv: KVNamespace | undefined, key: string): Promise<T | null> {
+export async function kvGet<T>(kv: KVNamespace | undefined, key: string): Promise<T | null> {
   if (!kv) return null;
   try {
     const raw = await kv.get(key);
@@ -67,7 +69,7 @@ async function kvGet<T>(kv: KVNamespace | undefined, key: string): Promise<T | n
   }
 }
 
-async function kvPut(kv: KVNamespace | undefined, deps: Deps, key: string, value: unknown, expirationTtl: number): Promise<void> {
+export async function kvPut(kv: KVNamespace | undefined, deps: Deps, key: string, value: unknown, expirationTtl: number): Promise<void> {
   if (!kv) return;
   const put = kv.put(key, JSON.stringify(value), { expirationTtl }).catch(() => undefined);
   try {
@@ -78,7 +80,7 @@ async function kvPut(kv: KVNamespace | undefined, deps: Deps, key: string, value
   }
 }
 
-function fresh(at: number, now: number, ttlSec: number): boolean {
+export function fresh(at: number, now: number, ttlSec: number): boolean {
   return now - at < ttlSec * 1000;
 }
 
@@ -86,7 +88,7 @@ function mapOf(record: Record<string, number> | undefined): Map<string, number> 
   return new Map(Object.entries(record ?? {}));
 }
 
-async function fxBook(
+export async function fxBook(
   env: Env,
   deps: Deps,
   currencies: string[],
@@ -118,8 +120,13 @@ async function fxBook(
   return out;
 }
 
+/** Remember a ticker that returned a price, so the next pass skips the ISIN search. */
+export async function cacheYahooSymbol(env: Env, deps: Deps, id: string, symbol: string, nowMs: number): Promise<void> {
+  await kvPut(kvNamespace(env), deps, `ysym:v1:${id}`, { at: nowMs, symbol } satisfies SymCache, KV_KEEP_SEC);
+}
+
 /** conid's cached ticker, then an ISIN hit, then exchange + currency + symbol. */
-async function symbolCandidates(env: Env, deps: Deps, position: IbkrPosition, id: string, now: number): Promise<string[]> {
+export async function symbolCandidates(env: Env, deps: Deps, position: IbkrPosition, id: string, now: number): Promise<string[]> {
   const kv = kvNamespace(env);
   const cached = await kvGet<SymCache>(kv, `ysym:v1:${id}`);
   if (cached && !cached.symbol && fresh(cached.at, now, SYM_MISS_TTL_SEC)) return [];
@@ -170,7 +177,7 @@ function tradesFor(position: IbkrPosition, trades: readonly FlexTrade[]): { t: n
   return trades.filter((tr) => sameInstrument(position, tr)).map((tr) => ({ t: tr.t, qty: tr.qty }));
 }
 
-async function mapPool<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapPool<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {

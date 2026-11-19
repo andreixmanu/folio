@@ -20,7 +20,8 @@ import { enterFade, useTheme } from '@/theme';
 const RANGE_OPTIONS = TIME_RANGES.map((r) => ({ value: r, label: r === 'ALL' ? 'Tutto' : r }));
 
 const RANGE_CAPTION: Record<TimeRange, string> = {
-  '1D': 'ultime 24 ore',
+  // 1D is the sum of each row's day move (previous close / 00:00 UTC), not a rolling 24h.
+  '1D': 'oggi',
   '1W': 'ultima settimana',
   '1M': 'ultimo mese',
   '1Y': 'ultimo anno',
@@ -34,11 +35,14 @@ function PortfolioHeroImpl({
   status,
   pricesUpdatedAt,
   totalNote,
+  priceHint,
 }: {
   totalValue: number;
   status: PriceStatus;
   pricesUpdatedAt: number;
   totalNote?: string | null;
+  /** "Mercato chiuso" or "Prezzi ritardati". Omitted when the session is open and the print is fresh. */
+  priceHint?: string | null;
 }) {
   const theme = useTheme();
   const range = useUiStore((s) => s.timeRange);
@@ -84,6 +88,11 @@ function PortfolioHeroImpl({
             <AppText variant="caption" color="textSecondary">
               {RANGE_CAPTION[historyData.range]}
             </AppText>
+            {priceHint ? (
+              <AppText variant="caption" color="textTertiary" testID="price-hint">
+                {priceHint}
+              </AppText>
+            ) : null}
             {historyData.partial ? (
               <AppText variant="caption" color="warning" testID="partial-history">
                 Storico parziale

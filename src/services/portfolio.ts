@@ -25,14 +25,18 @@ function priceKey(row: { symbol: string; instrumentId?: string }): string {
  * That is `quantity × (last − previous)` when `changePct` is `(last − previous) / previous`.
  * A change of −100% or worse has no finite previous price.
  * Portfolio percent is the summed euro move divided by `(total − move)`, the previous value.
- * Crypto `changePct` is versus today's 00:00 UTC open. The statement has no open, so a
- * stock's day change stays 0; the range chip uses the history series instead.
- * This is not the 1D chart, which is the last 24 hours of candles.
+ * Crypto `changePct` is versus today's 00:00 UTC open. A stock's is versus the previous
+ * close (same FX). The 1D chip uses this sum; the line still draws the candle path.
  */
 function dayDelta(value: number, changePct: number): number {
   const factor = 1 + changePct / 100;
   if (!(factor > 0) || !Number.isFinite(value)) return 0;
   return value - value / factor;
+}
+
+/** Cent-rounded day move for one row. The portfolio total rounds the sum, not each row. */
+export function holdingDayChange(value: number, changePct: number): number {
+  return round2(dayDelta(value, changePct));
 }
 
 /** Values positions with the given quotes. Unpriced positions are excluded and listed. */
@@ -213,13 +217,37 @@ export function assembleValueHistory(args: {
   const { start, end } = historyWindow(args.cryptoSeries, args.live?.t ?? 0, args.range);
   const base = [...args.cryptoSeries, ...args.stockSeries];
   const series = [...base, ...flatMarkSeries(args.positions, args.quotes, base, start, end)];
-  const history = buildValueHistory(
+  const pinned = selectHistoryLive(args.positions, series, args.quotes, args.live);
+  const history = alignDayWindow(
+    buildValueHistory(args.positions, series, args.range, pinned),
     args.positions,
-    series,
-    args.range,
-    selectHistoryLive(args.positions, series, args.quotes, args.live),
+    args.quotes,
+    args.range === '1D' && !!pinned,
   );
   return args.partial ? { ...history, partial: true } : history;
+}
+
+/**
+ * 1D ends on the hero total. The first point becomes that total minus the sum of
+ * the rows' day moves, so the chip (end − start) equals that sum.
+ * shortcut: the first point is the previous close total, not the price 24h earlier.
+ * Drop this when the 1D window itself opens on those previous closes.
+ */
+function alignDayWindow(
+  history: ValueHistory,
+  positions: readonly Position[],
+  quotes: readonly PriceQuote[],
+  enabled: boolean,
+): ValueHistory {
+  if (!enabled || history.points.length < 2) return history;
+  const snap = buildSnapshot([], [...positions], [...quotes], '');
+  const last = history.points[history.points.length - 1]!;
+  if (last.value !== snap.totalValue || !(snap.totalValue > 0)) return history;
+  const start = round2(snap.totalValue - snap.dayChange);
+  if (!(start > 0)) return history;
+  const points = history.points.map((point, index) => (index === 0 ? { ...point, value: start } : point));
+  const move = valueChange(points);
+  return { ...history, points, change: move.change, changePct: move.changePct };
 }
 
 /**

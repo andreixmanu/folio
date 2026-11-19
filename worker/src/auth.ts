@@ -34,7 +34,7 @@ async function deviceTokenOk(env: Env | undefined, token: string): Promise<boole
 }
 
 /**
- * Gate for `/chat`, `/wallets`, `/positions` and `/bank/*`.
+ * Gate for `/chat`, `/wallets`, `/positions`, `/ibkr/quotes` and `/bank/*`.
  * A paired device token always works. The static `APP_CHAT_TOKEN` works until
  * `ALLOW_STATIC_APP_TOKEN` is `"0"`. 503 when neither secret is configured.
  */

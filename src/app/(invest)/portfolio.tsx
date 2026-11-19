@@ -59,6 +59,7 @@ export default function PortfolioScreen() {
             status={portfolio.status}
             pricesUpdatedAt={portfolio.pricesUpdatedAt}
             totalNote={portfolio.totalNote}
+            priceHint={portfolio.priceHint}
           />
           <AllocationCard snapshot={portfolio.data} />
           <HoldingsBySource
