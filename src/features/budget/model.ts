@@ -303,6 +303,43 @@ export type RecurringPayment = {
   accountId: string;
 };
 
+/** Cadences Andrei can set by hand. Detection may still find a quarterly series. */
+export type ManualCadence = 'weekly' | 'monthly' | 'yearly';
+
+/**
+ * A subscription Andrei added himself. `id` always starts with `manual-`.
+ * `dayOfMonth` and `nextDate` are alternatives: monthly items may use either.
+ */
+export type ManualSubscription = {
+  id: string;
+  name: string;
+  /** Positive euros. */
+  amount: number;
+  cadence: ManualCadence;
+  /** Next charge anchor, `YYYY-MM-DD`. Rolled forward once it is in the past. */
+  nextDate?: string;
+  /** 1–31. Monthly only. The next charge is that day, clamped to the month. */
+  dayOfMonth?: number;
+  categoryId: CategoryId;
+  /**
+   * Optional description fragment. Bank rows and detected series that contain
+   * it are the same subscription and are not counted twice.
+   */
+  matchText?: string;
+};
+
+/** Partial replacement of a detected series, keyed by `merchantKey`. */
+export type SubscriptionOverride = {
+  displayName?: string;
+  /** Positive euros. */
+  amount?: number;
+  cadence?: RecurringCadence;
+  categoryId?: CategoryId;
+  nextDate?: string;
+  /** 1–31. Wins over `nextDate` when both are present. */
+  dayOfMonth?: number;
+};
+
 /** Integer cents. `Math.round` round-trips every 2-decimal amount we store. */
 export function toCents(amount: number): number {
   if (!Number.isFinite(amount)) return 0;

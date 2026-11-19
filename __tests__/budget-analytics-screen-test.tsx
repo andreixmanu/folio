@@ -17,7 +17,7 @@ import {
 import { applyCategories } from '@/features/budget/categorize';
 import { createMockBudgetData } from '@/features/budget/mock-data';
 import { DEFAULT_BUDGETS, sumAmounts, type Transaction } from '@/features/budget/model';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 import { formatMoney } from '@/lib/format';
 import { useUiStore } from '@/store/ui-store';
 
@@ -60,6 +60,7 @@ function emptyBudgetState() {
     categoryOverrides: {},
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
+    ...blankSubscriptionState(),
   };
 }
 

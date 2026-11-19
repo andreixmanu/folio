@@ -9,7 +9,7 @@ import { recentTransactions } from '@/features/budget/analytics';
 import { applyCategories } from '@/features/budget/categorize';
 import { createMockBudgetData } from '@/features/budget/mock-data';
 import { DEFAULT_BUDGETS } from '@/features/budget/model';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 
 import { renderWithProviders } from '../test/test-utils';
 
@@ -48,6 +48,7 @@ function reset() {
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
     customCategories: [],
+    ...blankSubscriptionState(),
   });
 }
 

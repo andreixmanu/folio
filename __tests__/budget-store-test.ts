@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, waitFor } from '@testing-library/react-native';
 
 import { DEFAULT_BUDGETS } from '@/features/budget/model';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 
 const KEY = 'folio-budget';
 
@@ -12,6 +12,7 @@ function resetBudgetState(): void {
     categoryOverrides: {},
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
+    ...blankSubscriptionState(),
   });
 }
 

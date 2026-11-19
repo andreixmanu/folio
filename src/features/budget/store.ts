@@ -18,8 +18,16 @@ import {
   type CategoryIconName,
   type CategoryId,
   type CustomCategoryId,
+  type ManualSubscription,
   type Rule,
+  type SubscriptionOverride,
 } from './model';
+import {
+  manualFromDraft,
+  newManualSubscriptionId,
+  readStoredSubscriptions,
+  type SubscriptionDraft,
+} from './subscriptions';
 
 export type CustomCategoryInput = {
   label: string;
@@ -78,6 +86,12 @@ type BudgetState = {
   budgets: Budget[];
   /** Categories Andrei created. Built-ins are not stored. */
   customCategories: Category[];
+  /** Subscriptions Andrei added. Survives a bank sync. */
+  manualSubscriptions: ManualSubscription[];
+  /** Edits of an auto-detected series, keyed by merchant key. */
+  subscriptionOverrides: Record<string, SubscriptionOverride>;
+  /** Detected series Andrei hid. They stay hidden on the next sync until restored. */
+  dismissedSubscriptions: string[];
   /** Returns the new id, or null when the label is empty. */
   createCategory: (input: CustomCategoryInput) => CustomCategoryId | null;
   updateCategory: (id: CustomCategoryId, patch: Partial<CustomCategoryInput>) => void;
@@ -93,6 +107,14 @@ type BudgetState = {
   removeRule: (ruleId: string) => void;
   setBudgetLimit: (categoryId: CategoryId, monthlyLimit: number) => void;
   removeBudget: (categoryId: CategoryId) => void;
+  /** Returns the new id, or null when the draft is not a manual subscription. */
+  addSubscription: (draft: SubscriptionDraft) => string | null;
+  updateSubscription: (id: string, draft: SubscriptionDraft) => void;
+  removeSubscription: (id: string) => void;
+  /** `null` clears the override so detection applies again. */
+  setSubscriptionOverride: (merchantKey: string, override: SubscriptionOverride | null) => void;
+  dismissSubscription: (merchantKey: string) => void;
+  restoreSubscription: (merchantKey: string) => void;
 };
 
 type Stored = {
@@ -101,7 +123,19 @@ type Stored = {
   overrideMerchants?: unknown;
   budgets?: unknown;
   customCategories?: unknown;
+  manualSubscriptions?: unknown;
+  subscriptionOverrides?: unknown;
+  dismissedSubscriptions?: unknown;
 };
+
+/** Fresh subscription ledger. Tests spread this so a previous file cannot leak rows. */
+export function blankSubscriptionState(): {
+  manualSubscriptions: ManualSubscription[];
+  subscriptionOverrides: Record<string, SubscriptionOverride>;
+  dismissedSubscriptions: string[];
+} {
+  return { manualSubscriptions: [], subscriptionOverrides: {}, dismissedSubscriptions: [] };
+}
 
 const STORAGE_KEY = 'folio-budget';
 
@@ -247,6 +281,7 @@ export const useBudgetStore = create<BudgetState>()(
       overrideMerchants: {},
       budgets: cloneBudgets(DEFAULT_BUDGETS),
       customCategories: [],
+      ...blankSubscriptionState(),
       createCategory(input) {
         if (!get().hasHydrated) return null;
         const label = cleanCategoryLabel(input.label);
@@ -289,12 +324,22 @@ export const useBudgetStore = create<BudgetState>()(
             if (categoryId === id) delete overrideMerchants[txId];
             else categoryOverrides[txId] = categoryId;
           }
+          const manualSubscriptions = state.manualSubscriptions.map((item) =>
+            item.categoryId === id ? { ...item, categoryId: 'other' as const } : item,
+          );
+          const subscriptionOverrides: Record<string, SubscriptionOverride> = {};
+          for (const [key, override] of Object.entries(state.subscriptionOverrides)) {
+            subscriptionOverrides[key] =
+              override.categoryId === id ? { ...override, categoryId: 'other' } : override;
+          }
           return {
             customCategories: state.customCategories.filter((category) => category.id !== id),
             userRules: state.userRules.filter((rule) => rule.categoryId !== id),
             categoryOverrides,
             overrideMerchants,
             budgets: state.budgets.filter((budget) => budget.categoryId !== id),
+            manualSubscriptions,
+            subscriptionOverrides,
           };
         });
       },
@@ -361,6 +406,54 @@ export const useBudgetStore = create<BudgetState>()(
           budgets: state.budgets.filter((budget) => budget.categoryId !== categoryId),
         }));
       },
+      addSubscription(draft) {
+        if (!get().hasHydrated) return null;
+        const manual = manualFromDraft(newManualSubscriptionId(), draft);
+        if (!manual) return null;
+        set((state) => ({ manualSubscriptions: [...state.manualSubscriptions, manual] }));
+        return manual.id;
+      },
+      updateSubscription(id, draft) {
+        if (!get().hasHydrated) return;
+        const manual = manualFromDraft(id, draft);
+        if (!manual) return;
+        set((state) => ({
+          manualSubscriptions: state.manualSubscriptions.map((item) => (item.id === id ? manual : item)),
+        }));
+      },
+      removeSubscription(id) {
+        if (!get().hasHydrated) return;
+        set((state) => ({
+          manualSubscriptions: state.manualSubscriptions.filter((item) => item.id !== id),
+        }));
+      },
+      setSubscriptionOverride(merchantKey, override) {
+        if (!get().hasHydrated) return;
+        const key = merchantKey.trim();
+        if (!key || key.startsWith('manual:')) return;
+        set((state) => {
+          const subscriptionOverrides = { ...state.subscriptionOverrides };
+          if (!override || Object.keys(override).length === 0) delete subscriptionOverrides[key];
+          else subscriptionOverrides[key] = override;
+          return { subscriptionOverrides };
+        });
+      },
+      dismissSubscription(merchantKey) {
+        if (!get().hasHydrated) return;
+        const key = merchantKey.trim();
+        if (!key || key.startsWith('manual:')) return;
+        set((state) =>
+          state.dismissedSubscriptions.includes(key)
+            ? {}
+            : { dismissedSubscriptions: [...state.dismissedSubscriptions, key] },
+        );
+      },
+      restoreSubscription(merchantKey) {
+        if (!get().hasHydrated) return;
+        set((state) => ({
+          dismissedSubscriptions: state.dismissedSubscriptions.filter((key) => key !== merchantKey),
+        }));
+      },
     }),
     {
       name: STORAGE_KEY,
@@ -371,6 +464,9 @@ export const useBudgetStore = create<BudgetState>()(
         overrideMerchants: state.overrideMerchants,
         budgets: state.budgets,
         customCategories: state.customCategories,
+        manualSubscriptions: state.manualSubscriptions,
+        subscriptionOverrides: state.subscriptionOverrides,
+        dismissedSubscriptions: state.dismissedSubscriptions,
       }),
       merge: (persisted, current) => {
         const stored = (persisted ?? {}) as Stored;
@@ -386,6 +482,11 @@ export const useBudgetStore = create<BudgetState>()(
         const budgets = (sanitizeBudgets(stored.budgets) ?? current.budgets).filter((budget) =>
           knownId(budget.categoryId, customIds),
         );
+        const subscriptions = readStoredSubscriptions(stored, customIds, {
+          manualSubscriptions: current.manualSubscriptions,
+          subscriptionOverrides: current.subscriptionOverrides,
+          dismissedSubscriptions: current.dismissedSubscriptions,
+        });
         return {
           ...current,
           customCategories,
@@ -393,6 +494,7 @@ export const useBudgetStore = create<BudgetState>()(
           categoryOverrides,
           overrideMerchants: sanitizeMerchants(stored.overrideMerchants) ?? current.overrideMerchants,
           budgets,
+          ...subscriptions,
           hasHydrated: true,
         };
       },

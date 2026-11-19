@@ -17,7 +17,7 @@ import {
   type Transaction,
 } from '@/features/budget/model';
 import { displayMerchant } from '@/features/budget/merchant';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 import {
   EMPTY_FILTERS,
   filterTransactions,
@@ -66,6 +66,7 @@ function emptyBudgetState() {
     categoryOverrides: {},
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
+    ...blankSubscriptionState(),
   };
 }
 

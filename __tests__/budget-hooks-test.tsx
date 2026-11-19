@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 
 import { useAccounts, useBudgetProgress, useCategorizedTransactions, useRecurring } from '@/features/budget/hooks';
 import { DEFAULT_BUDGETS } from '@/features/budget/model';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 
 jest.mock('@/features/budget/data-source', () => {
   const actual = jest.requireActual<typeof import('@/features/budget/data-source')>(
@@ -33,6 +33,7 @@ function emptyBudgetState() {
     categoryOverrides: {},
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
+    ...blankSubscriptionState(),
   };
 }
 

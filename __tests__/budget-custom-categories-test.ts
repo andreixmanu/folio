@@ -14,7 +14,7 @@ import {
   type CustomCategoryId,
   type Transaction,
 } from '@/features/budget/model';
-import { newCustomCategoryId, useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, newCustomCategoryId, useBudgetStore } from '@/features/budget/store';
 
 const KEY = 'folio-budget';
 const GIFT = { label: 'Regali', icon: 'Gift' as const, color: { dark: '#FF7AD9', light: '#C2449F' } };
@@ -26,6 +26,7 @@ function reset(): void {
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
     customCategories: [],
+    ...blankSubscriptionState(),
   });
 }
 

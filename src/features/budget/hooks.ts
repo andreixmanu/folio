@@ -7,6 +7,7 @@ import { budgetSource } from './data-source';
 import { budgetKeys } from './keys';
 import { detectRecurring } from './recurring';
 import { useBudgetStore } from './store';
+import { mergeSubscriptions } from './subscriptions';
 
 const STALE_MS = 60_000;
 
@@ -75,12 +76,22 @@ export function useRefreshBudget() {
   return { refresh, refreshing };
 }
 
+/** Detected series plus manual subscriptions, with overrides applied and dismissed rows removed. */
 export function useRecurring(now?: Date) {
   const query = useCategorizedTransactions();
-  const data = useMemo(
-    () => (query.data ? detectRecurring(query.data, now ?? new Date()) : undefined),
-    [query.data, now],
-  );
+  const manual = useBudgetStore((state) => state.manualSubscriptions);
+  const overrides = useBudgetStore((state) => state.subscriptionOverrides);
+  const dismissed = useBudgetStore((state) => state.dismissedSubscriptions);
+  const data = useMemo(() => {
+    if (!query.data) return undefined;
+    const when = now ?? new Date();
+    return mergeSubscriptions(
+      detectRecurring(query.data, when),
+      { manual, overrides, dismissed },
+      when,
+      query.data,
+    );
+  }, [query.data, manual, overrides, dismissed, now]);
   return { ...query, data };
 }
 

@@ -12,7 +12,7 @@ import { budgetSource } from '@/features/budget/data-source';
 import { createMockBudgetData } from '@/features/budget/mock-data';
 import { CATEGORY_IDS, DEFAULT_BUDGETS, sumAmounts, type Account } from '@/features/budget/model';
 import { detectRecurring, upcomingPayments } from '@/features/budget/recurring';
-import { useBudgetStore } from '@/features/budget/store';
+import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 import { formatMoney } from '@/lib/format';
 import { darkColors } from '@/theme';
 import { useUiStore } from '@/store/ui-store';
@@ -51,6 +51,7 @@ function emptyBudgetState() {
     categoryOverrides: {},
     overrideMerchants: {},
     budgets: DEFAULT_BUDGETS.map((budget) => ({ ...budget })),
+    ...blankSubscriptionState(),
   };
 }
 
