@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react-nativ
 import { Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 import { useState, type ReactNode } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import AnalyticsScreen from '@/app/(budget)/analytics';
 import BudgetLayout from '@/app/(budget)/_layout';
@@ -31,9 +32,11 @@ function RouterProviders({ children }: { children: ReactNode }) {
     () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } }),
   );
   return (
-    <QueryClientProvider client={client}>
-      <ThemeProvider>{children}</ThemeProvider>
-    </QueryClientProvider>
+    <GestureHandlerRootView>
+      <QueryClientProvider client={client}>
+        <ThemeProvider>{children}</ThemeProvider>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
   );
 }
 

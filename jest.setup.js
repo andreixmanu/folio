@@ -11,3 +11,5 @@ jest.mock('react-native-worklets', () => {
   const actual = jest.requireActual('react-native-worklets');
   return { __esModule: true, ...actual, getUIRuntimeHolder: () => ({}) };
 });
+
+require('react-native-gesture-handler/jestSetup');

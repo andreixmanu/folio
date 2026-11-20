@@ -1,7 +1,8 @@
-import { memo } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import type { ChartScrub } from '@/components/charts/scrub';
 import { ValueChart } from '@/components/charts/value-chart';
 import {
   AppText,
@@ -12,8 +13,9 @@ import {
   SegmentedControl,
   Skeleton,
 } from '@/components/ui';
+import { formatChartDate } from '@/lib/format';
 import { useValueHistory, type PriceStatus } from '@/services/hooks';
-import { TIME_RANGES, type TimeRange } from '@/services/types';
+import { TIME_RANGES, type TimeRange, type ValuePoint } from '@/services/types';
 import { useBalancesHidden, useUiStore } from '@/store/ui-store';
 import { enterFade, useTheme } from '@/theme';
 
@@ -51,6 +53,15 @@ function PortfolioHeroImpl({
   const history = useValueHistory(range, { t: pricesUpdatedAt, value: totalValue });
 
   const historyData = history.data;
+  const points = historyData?.points;
+  const [scrub, setScrub] = useState<{ points: ValuePoint[]; selection: ChartScrub } | null>(null);
+  const onScrub = useCallback(
+    (next: ChartScrub | null) => {
+      setScrub(next && points ? { points, selection: next } : null);
+    },
+    [points],
+  );
+  const selection = scrub && points && scrub.points === points ? scrub.selection : null;
 
   return (
     <Animated.View
@@ -63,7 +74,12 @@ function PortfolioHeroImpl({
         gap: theme.spacing.md,
       }}>
       <View style={{ alignItems: 'center' }}>
-        <HeroBalance value={totalValue} masked={masked} testID="total-value" />
+        <HeroBalance
+          value={selection ? selection.value : totalValue}
+          masked={masked}
+          instant={selection != null}
+          testID="total-value"
+        />
         <View style={{ position: 'absolute', right: -14, top: 18 }}>
           <LiveIndicator status={status} updatedAt={pricesUpdatedAt} />
         </View>
@@ -79,14 +95,19 @@ function PortfolioHeroImpl({
         {historyData ? (
           <>
             <ChangeChip
-              percent={historyData.changePct}
-              amount={historyData.change}
+              percent={selection ? selection.changePct : historyData.changePct}
+              amount={selection ? selection.change : historyData.change}
               masked={masked}
               testID="total-change"
               style={{ alignSelf: 'center' }}
             />
-            <AppText variant="caption" color="textSecondary">
-              {RANGE_CAPTION[historyData.range]}
+            <AppText
+              variant="caption"
+              color="textSecondary"
+              testID={selection ? 'scrub-time' : undefined}>
+              {selection
+                ? formatChartDate(selection.timestamp, historyData.range)
+                : RANGE_CAPTION[historyData.range]}
             </AppText>
             {priceHint ? (
               <AppText variant="caption" color="textTertiary" testID="price-hint">
@@ -115,8 +136,8 @@ function PortfolioHeroImpl({
             points={historyData.points}
             range={historyData.range}
             trend={historyData.change >= 0 ? 'up' : 'down'}
-            masked={masked}
             height={CHART_HEIGHT}
+            onScrub={onScrub}
           />
         ) : history.isError ? (
           <View style={{ height: CHART_HEIGHT, justifyContent: 'center' }}>
