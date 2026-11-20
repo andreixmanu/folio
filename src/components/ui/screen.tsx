@@ -3,27 +3,45 @@ import { View, useWindowDimensions } from 'react-native';
 import { RefreshControl, ScrollView, type NativeGesture } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
+  setNativeProps,
+  useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { ParentScrollMode } from '@/components/charts/scrub';
+import { nextParentScrollMode, type ParentScrollMode } from '@/components/charts/scrub';
 import { useTheme } from '@/theme';
 
 import { AmbientBackground, heroWashHeight, type HeroWash } from './hero-glow';
 
 const AnimatedScrollView = Animated.createAnimatedComponent(ScrollView);
+const AnimatedRefreshControl = Animated.createAnimatedComponent(RefreshControl);
+
+type HostLock = (enabled: boolean) => void;
+
+function noopHostLock(_enabled: boolean) {
+  'worklet';
+}
 
 type ParentScroll = {
-  /** Scroll view gesture, so a chart pan can block it while scrubbing. */
+  /** Scroll view gesture. The chart pan runs alongside it until a scrub wins. */
   gesture: NativeGesture | null;
+  /** Pull-to-refresh gesture. The chart pan blocks it for the whole touch. */
+  refreshGesture: NativeGesture | null;
+  /** UI-thread. React `scrollEnabled` is a frame late, and Android has already intercepted by then. */
+  setScrollEnabled: HostLock;
+  /** UI-thread. `enabled={false}` is what makes SwipeRefreshLayout give the move to the chart. */
+  setRefreshEnabled: HostLock;
   setMode: (mode: ParentScrollMode) => void;
 };
 
 const ParentScrollContext = createContext<ParentScroll>({
   gesture: null,
+  refreshGesture: null,
+  setScrollEnabled: noopHostLock,
+  setRefreshEnabled: noopHostLock,
   setMode: () => {},
 });
 
@@ -56,18 +74,37 @@ export function Screen({ children, refreshing = false, onRefresh, testID, hero =
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const scrollY = useSharedValue(0);
+  const scrollRef = useAnimatedRef<ScrollView>();
+  const refreshRef = useAnimatedRef<RefreshControl>();
   const [scrollGesture, setScrollGesture] = useState<NativeGesture | null>(null);
+  const [refreshGesture, setRefreshGesture] = useState<NativeGesture | null>(null);
   const [scrollMode, setScrollMode] = useState<ParentScrollMode>('free');
 
   const onScrollGesture = useCallback((gesture: NativeGesture) => {
     setScrollGesture((current) => (current?.handlerTag === gesture.handlerTag ? current : gesture));
   }, []);
-  const setMode = useCallback((mode: ParentScrollMode) => {
-    setScrollMode((current) => (current === mode ? current : mode));
+  const onRefreshGesture = useCallback((gesture: NativeGesture) => {
+    setRefreshGesture((current) => (current?.handlerTag === gesture.handlerTag ? current : gesture));
   }, []);
+  const setMode = useCallback((mode: ParentScrollMode) => {
+    setScrollMode((current) => {
+      const next = nextParentScrollMode(current, mode);
+      return next === current ? current : next;
+    });
+  }, []);
+  // Same component that owns the ref, so the worklet sees the real host.
+  // A chart outside this screen gets the noop and skips the call.
+  const setScrollEnabled = useCallback((enabled: boolean) => {
+    'worklet';
+    setNativeProps(scrollRef, { scrollEnabled: enabled });
+  }, [scrollRef]);
+  const setRefreshEnabled = useCallback((enabled: boolean) => {
+    'worklet';
+    setNativeProps(refreshRef, { enabled });
+  }, [refreshRef]);
   const parentScroll = useMemo(
-    () => ({ gesture: scrollGesture, setMode }),
-    [scrollGesture, setMode],
+    () => ({ gesture: scrollGesture, refreshGesture, setScrollEnabled, setRefreshEnabled, setMode }),
+    [refreshGesture, scrollGesture, setMode, setRefreshEnabled, setScrollEnabled],
   );
 
   const onScroll = useAnimatedScrollHandler((e) => {
@@ -87,6 +124,7 @@ export function Screen({ children, refreshing = false, onRefresh, testID, hero =
     <ParentScrollContext.Provider value={parentScroll}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }} testID={testID}>
         <AnimatedScrollView
+          ref={scrollRef}
           testID="screen-scroll"
           onScroll={onScroll}
           scrollEventThrottle={16}
@@ -105,10 +143,12 @@ export function Screen({ children, refreshing = false, onRefresh, testID, hero =
           }}
           refreshControl={
             onRefresh ? (
-              <RefreshControl
+              <AnimatedRefreshControl
+                ref={refreshRef}
                 refreshing={refreshing}
                 onRefresh={onRefresh}
                 enabled={scrollMode === 'free'}
+                onGestureUpdate_CAN_CAUSE_INFINITE_RERENDER={onRefreshGesture}
                 tintColor={theme.colors.textSecondary}
                 colors={[theme.colors.accent]}
                 progressBackgroundColor={theme.colors.surfaceElevated}

@@ -3,6 +3,8 @@ import { act, screen, waitFor } from '@testing-library/react-native';
 import { Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 import { Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import type { ReactNode } from 'react';
 
 import BudgetLayout from '@/app/(budget)/_layout';
 import InvestLayout from '@/app/(invest)/_layout';
@@ -19,6 +21,14 @@ jest.mock('react-native-safe-area-context', () => {
 
 function RootLayout() {
   return <Stack screenOptions={{ headerShown: false }} />;
+}
+
+function TestShell({ children }: { children: ReactNode }) {
+  return (
+    <GestureHandlerRootView>
+      <ThemeProvider>{children}</ThemeProvider>
+    </GestureHandlerRootView>
+  );
 }
 
 function Probe() {
@@ -66,7 +76,7 @@ describe('mode follows the open route group', () => {
   test('opening /overview forces budget mode and the teal accent', async () => {
     useModeStore.setState({ mode: 'invest' });
 
-    await renderRouter(budgetRoutes, { initialUrl: '/overview', wrapper: ThemeProvider });
+    await renderRouter(budgetRoutes, { initialUrl: '/overview', wrapper: TestShell });
 
     await waitFor(() => {
       expect(useModeStore.getState().mode).toBe('budget');
@@ -78,7 +88,7 @@ describe('mode follows the open route group', () => {
   test('opening /portfolio forces invest mode and the violet accent', async () => {
     useModeStore.setState({ mode: 'budget' });
 
-    await renderRouter(investRoutes, { initialUrl: '/portfolio', wrapper: ThemeProvider });
+    await renderRouter(investRoutes, { initialUrl: '/portfolio', wrapper: TestShell });
 
     await waitFor(() => {
       expect(useModeStore.getState().mode).toBe('invest');

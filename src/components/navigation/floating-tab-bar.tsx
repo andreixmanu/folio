@@ -1,7 +1,7 @@
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   Extrapolation,
@@ -256,7 +256,7 @@ export function FloatingTabBar({ state, descriptors, emitter, navigateToTab, ins
   return (
     // The fade animates opacity only. `position` / `bottom` stay on a plain View
     // so a Reanimated style update cannot drop them and pin the bar at the top.
-    <GestureHandlerRootView
+    <View
       pointerEvents={hideForKeyboard ? 'none' : 'box-none'}
       style={{
         position: 'absolute',
@@ -343,6 +343,6 @@ export function FloatingTabBar({ state, descriptors, emitter, navigateToTab, ins
           <ModeCircleButton />
         </View>
       </Animated.View>
-    </GestureHandlerRootView>
+    </View>
   );
 }

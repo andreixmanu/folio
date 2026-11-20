@@ -60,14 +60,57 @@ export function chartValueScale(min: number, max: number): { pad: number; maxVal
 }
 
 /**
- * Y of a shifted value inside the plot, 0 at the top.
- * shortcut: ignores gifted-charts' extra 10px plot padding, move the dot if it misses the stroke.
+ * gifted-charts draws the stroke 10px below the plot (`extendedContainerHeight =
+ * height + 10`). The cursor uses the same offset or the dot sits above the line.
  */
+export const CHART_PLOT_TOP = 10;
+
+/** Horizontal travel that claims the touch for scrubbing. */
+export const SCRUB_ACTIVATE_X = 8;
+/** Vertical travel that leaves the touch with the page scroll. */
+export const SCRUB_FAIL_Y = 12;
+/** A still finger becomes a scrub after this long, without needing to move. */
+export const SCRUB_HOLD_MS = 150;
+/** Minimum gap between hero-text updates while the finger keeps moving. */
+export const SCRUB_HERO_MS = 32;
+
+export type ScrubTouchDecision = 'wait' | 'activate' | 'fail';
+
+/**
+ * Decide a finger that is down but not yet scrubbing.
+ * Horizontal wins over vertical when both cross in the same sample.
+ * Once the caller has activated, it must not ask again: vertical movement keeps tracking.
+ */
+export function scrubTouchDecision(dx: number, dy: number, elapsedMs: number): ScrubTouchDecision {
+  'worklet';
+  if (Math.abs(dx) >= SCRUB_ACTIVATE_X) return 'activate';
+  if (Math.abs(dy) >= SCRUB_FAIL_Y) return 'fail';
+  if (elapsedMs >= SCRUB_HOLD_MS) return 'activate';
+  return 'wait';
+}
+
+/** True when the hero number is due for another update. The caller still flushes the last index. */
+export function shouldEmitScrubHero(elapsedMs: number): boolean {
+  'worklet';
+  return elapsedMs >= SCRUB_HERO_MS;
+}
+
+/**
+ * `no-refresh` must not unlock a scrub that already won.
+ * `free` always wins: that is the finger lifting.
+ */
+export function nextParentScrollMode(current: ParentScrollMode, requested: ParentScrollMode): ParentScrollMode {
+  if (requested === 'free') return 'free';
+  if (current === 'locked' && requested === 'no-refresh') return current;
+  return requested;
+}
+
+/** Y of a shifted value inside the plot, 0 at the top of the gifted-charts stroke box. */
 export function chartPointY(shifted: number, maxValue: number, height: number): number {
   'worklet';
   if (!(height > 0) || !(maxValue > 0) || !Number.isFinite(shifted)) return 0;
-  const y = height - (shifted / maxValue) * height;
-  return Math.min(height, Math.max(0, y));
+  const y = height + CHART_PLOT_TOP - (shifted / maxValue) * height;
+  return Math.min(height + CHART_PLOT_TOP, Math.max(0, y));
 }
 
 /** The point under the finger, and its move against the first point of the same series. */

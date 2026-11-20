@@ -1,12 +1,19 @@
 import {
+  SCRUB_ACTIVATE_X,
+  SCRUB_FAIL_Y,
+  SCRUB_HERO_MS,
+  SCRUB_HOLD_MS,
   SCRUB_IDLE,
   chartPointY,
   chartValueScale,
+  nextParentScrollMode,
   parentScrollMode,
   pointIndexFromX,
   pointXFromIndex,
   reduceScrub,
   scrubSelection,
+  scrubTouchDecision,
+  shouldEmitScrubHero,
 } from '@/components/charts/scrub';
 
 const series = [
@@ -51,14 +58,41 @@ describe('chart point y', () => {
     const { pad, maxValue } = chartValueScale(0, 100);
     expect(pad).toBe(12);
     expect(maxValue).toBe(124);
-    // shifted min is pad, shifted max is 100 + pad. Both land 12px in from the edge of a 124px plot.
-    expect(chartPointY(pad, maxValue, 124)).toBeCloseTo(112);
-    expect(chartPointY(100 + pad, maxValue, 124)).toBeCloseTo(12);
+    // shifted min is pad, shifted max is 100 + pad. Both land 12px in from the stroke box, which
+    // gifted-charts places 10px below the plot top. 112 + 10 = 122, 12 + 10 = 22.
+    expect(chartPointY(pad, maxValue, 124)).toBeCloseTo(122);
+    expect(chartPointY(100 + pad, maxValue, 124)).toBeCloseTo(22);
   });
 
-  test('a flat series sits on the midline', () => {
+  test('a flat series sits on the midline of the stroke box', () => {
     const { pad, maxValue } = chartValueScale(40, 40);
-    expect(chartPointY(pad, maxValue, 148)).toBeCloseTo(74);
+    expect(chartPointY(pad, maxValue, 148)).toBeCloseTo(84);
+  });
+});
+
+describe('scrub touch decision', () => {
+  test('horizontal movement claims the touch, and wins when both axes cross together', () => {
+    expect(scrubTouchDecision(SCRUB_ACTIVATE_X, 0, 0)).toBe('activate');
+    expect(scrubTouchDecision(-SCRUB_ACTIVATE_X, SCRUB_FAIL_Y, 0)).toBe('activate');
+    expect(scrubTouchDecision(SCRUB_ACTIVATE_X - 1, 0, 0)).toBe('wait');
+  });
+
+  test('vertical movement gives the touch back, and a still finger scrubs after the hold', () => {
+    expect(scrubTouchDecision(0, SCRUB_FAIL_Y, 0)).toBe('fail');
+    expect(scrubTouchDecision(0, -(SCRUB_FAIL_Y - 1), SCRUB_HOLD_MS - 1)).toBe('wait');
+    expect(scrubTouchDecision(0, 0, SCRUB_HOLD_MS)).toBe('activate');
+  });
+
+  test('a late finger-down cannot unlock a scrub, and lifting always frees the page', () => {
+    expect(nextParentScrollMode('locked', 'no-refresh')).toBe('locked');
+    expect(nextParentScrollMode('locked', 'free')).toBe('free');
+    expect(nextParentScrollMode('no-refresh', 'locked')).toBe('locked');
+    expect(nextParentScrollMode('free', 'no-refresh')).toBe('no-refresh');
+  });
+
+  test('hero text waits out the gap, then the caller flushes whatever index is last', () => {
+    expect(shouldEmitScrubHero(SCRUB_HERO_MS - 1)).toBe(false);
+    expect(shouldEmitScrubHero(SCRUB_HERO_MS)).toBe(true);
   });
 });
 
