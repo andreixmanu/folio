@@ -89,6 +89,15 @@ export type ProviderSession = {
 
 export type ProviderBalance = { amount: number; currency: string; referenceDate?: string };
 
+/** What we already know about an account when reading its balances. */
+export type BalanceHint = {
+  kind?: BankAccount['kind'];
+  currency?: string;
+  name?: string;
+  product?: string;
+  cashAccountType?: string;
+};
+
 export type TransactionPageQuery = {
   dateFrom?: string;
   dateTo?: string;
@@ -108,7 +117,7 @@ export interface BankProvider {
   startConsent(input: StartConsentInput): Promise<StartConsentResult>;
   /** Exchange the redirect `code` for a session with its accounts. */
   createSession(code: string): Promise<ProviderSession>;
-  getBalance(providerAccountId: string): Promise<ProviderBalance | null>;
+  getBalance(providerAccountId: string, hint?: BalanceHint): Promise<ProviderBalance | null>;
   /** `accountId` is the stable app id written into each mapped row. */
   getTransactions(providerAccountId: string, accountId: string, query: TransactionPageQuery): Promise<TransactionPage>;
 }

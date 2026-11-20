@@ -124,11 +124,13 @@ function pickMainRevolut(rows: readonly Indexed[], counts: AccountLabelOptions['
 function revolutLabels(rows: readonly Indexed[], counts: AccountLabelOptions['transactionCounts']): Map<string, string> {
   const labels = new Map<string, string>();
   if (rows.length === 0) return labels;
-  const main = pickMainRevolut(rows, counts);
+  const spendable = rows.filter((row) => row.account.kind !== 'savings');
+  const main = spendable.length > 0 ? pickMainRevolut(spendable, counts) : undefined;
   const currencySeen = new Map<string, number>();
+  let deposit = 1;
   let extra = 2;
   for (const row of rows) {
-    if (row.account.id === main.account.id && row.index === main.index) {
+    if (main && row.account.id === main.account.id && row.index === main.index) {
       labels.set(row.account.id, 'Revolut');
       continue;
     }
@@ -139,6 +141,11 @@ function revolutLabels(rows: readonly Indexed[], counts: AccountLabelOptions['tr
       labels.set(row.account.id, seen === 1 ? `Revolut ${currency}` : `Revolut ${currency} ${seen}`);
       continue;
     }
+    if (row.account.kind === 'savings') {
+      labels.set(row.account.id, deposit === 1 ? 'Conto deposito' : `Conto deposito ${deposit}`);
+      deposit += 1;
+      continue;
+    }
     labels.set(row.account.id, `Revolut ${extra}`);
     extra += 1;
   }
@@ -147,8 +154,9 @@ function revolutLabels(rows: readonly Indexed[], counts: AccountLabelOptions['tr
 
 /**
  * New account objects, same order. Personal names are replaced.
- * With no transaction counts: main Revolut is the first non-zero EUR balance,
- * otherwise the first EUR current account.
+ * With no transaction counts: main Revolut is the first non-zero EUR balance
+ * that is not a savings account, otherwise the first EUR current account.
+ * Euro savings accounts are "Conto deposito".
  */
 export function labelBudgetAccounts<T extends LabelableAccount>(
   accounts: readonly T[],
@@ -194,19 +202,38 @@ export function ownMerchantKeysFromAccounts(
   return [...keys];
 }
 
+function eurAmount(account: { balance?: { amount?: number; currency?: string | null } }): number | null {
+  const currency = account.balance?.currency?.trim().toUpperCase();
+  if (currency && currency !== 'EUR') return null;
+  const amount = account.balance?.amount;
+  return typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
+}
+
+/**
+ * Euro liquidity (current, card, anything that is not savings) and euro deposits.
+ * `total` is both. A USD pocket is in neither.
+ */
+export function splitEurBalances(
+  accounts: readonly { kind?: string; balance?: { amount?: number; currency?: string | null } }[],
+): { liquidity: number; deposit: number; total: number } {
+  const liquidity: number[] = [];
+  const deposit: number[] = [];
+  for (const account of accounts) {
+    const amount = eurAmount(account);
+    if (amount === null) continue;
+    if (account.kind === 'savings') deposit.push(amount);
+    else liquidity.push(amount);
+  }
+  return {
+    liquidity: sumAmounts(liquidity),
+    deposit: sumAmounts(deposit),
+    total: sumAmounts([...liquidity, ...deposit]),
+  };
+}
+
 /** Euro balances only. A missing currency counts as EUR, so a USD pocket is left out. */
 export function sumEurBalances(
-  accounts: readonly { balance?: { amount?: number; currency?: string | null } }[],
+  accounts: readonly { kind?: string; balance?: { amount?: number; currency?: string | null } }[],
 ): number {
-  return sumAmounts(
-    accounts
-      .filter((account) => {
-        const currency = account.balance?.currency?.trim().toUpperCase();
-        return !currency || currency === 'EUR';
-      })
-      .map((account) => {
-        const amount = account.balance?.amount;
-        return typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
-      }),
-  );
+  return splitEurBalances(accounts).total;
 }

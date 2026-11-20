@@ -1,5 +1,5 @@
 import { sha256Hex } from './crypto';
-import type { BankAccount, BankTransaction, ProviderAccount, ProviderBalance } from './types';
+import type { BalanceHint, BankAccount, BankTransaction, ProviderAccount, ProviderBalance } from './types';
 
 /** Subset of Enable Banking's `Transaction` schema that we read. */
 export type EbAmount = { currency?: string; amount?: string | number };
@@ -53,17 +53,80 @@ export function providerSlug(institutionName: string): string {
   return /revolut/i.test(institutionName) ? 'revolut' : 'bank';
 }
 
-export function accountKind(cashAccountType: string | undefined): BankAccount['kind'] {
+/** Account name or product, not transaction text. */
+const SAVINGS_LABEL = /savin|deposit|risparm|\bvaults?\b/i;
+
+export function accountKind(cashAccountType: string | undefined, label?: string): BankAccount['kind'] {
   switch (cashAccountType?.toUpperCase()) {
     case 'CARD':
       return 'card';
     case 'SVGS':
     case 'MOMA':
     case 'LLSV':
+    case 'ONDP':
       return 'savings';
     default:
-      return 'current';
+      return label && SAVINGS_LABEL.test(label) ? 'savings' : 'current';
   }
+}
+
+/** One Enable Banking balance row (`GET /accounts/{id}/balances`). */
+export type BalanceRow = {
+  balance_type?: string;
+  balance_amount?: { amount?: string | number; currency?: string };
+  reference_date?: string;
+};
+
+/** Current and card accounts: what you can spend. */
+const CURRENT_BALANCE_ORDER = ['ITAV', 'CLAV', 'ITBD', 'XPCD', 'CLBD', 'OPAV', 'PRCD', 'OTHR'];
+/** Savings and deposits: the booked balance. Available is often a small slice of the deposit. */
+const SAVINGS_BALANCE_ORDER = ['CLBD', 'ITBD', 'XPCD', 'ITAV', 'CLAV', 'OPAV', 'PRCD', 'OTHR'];
+
+function kindFromHint(hint?: BalanceHint): BankAccount['kind'] {
+  const label = [hint?.name, hint?.product].filter(Boolean).join(' ');
+  const fromLabel = accountKind(hint?.cashAccountType, label || undefined);
+  if (hint?.kind === 'card') return 'card';
+  if (hint?.kind === 'savings' || fromLabel === 'savings') return 'savings';
+  return hint?.kind === 'current' ? 'current' : fromLabel;
+}
+
+/**
+ * Pick the balance that is the account's money.
+ * A preferred type of exactly 0 falls through to the next non-zero type, so a deposit
+ * reported as ITAV 0 and CLBD 5000 still counts. All-zero stays 0. Rows in the
+ * account currency win when any exist.
+ */
+export function pickAccountBalance(rows: readonly BalanceRow[], hint?: BalanceHint): ProviderBalance | null {
+  const order = kindFromHint(hint) === 'savings' ? SAVINGS_BALANCE_ORDER : CURRENT_BALANCE_ORDER;
+  const want = (hint?.currency ?? 'EUR').trim().toUpperCase() || 'EUR';
+  const parsed: { type: string; amount: number; currency: string; referenceDate?: string }[] = [];
+  for (const row of rows) {
+    const amount = parseAmount(row.balance_amount?.amount);
+    if (amount === null) continue;
+    const referenceDate = row.reference_date;
+    parsed.push({
+      type: (row.balance_type ?? '').toUpperCase(),
+      amount,
+      currency: (row.balance_amount?.currency ?? want).toUpperCase(),
+      ...(referenceDate ? { referenceDate } : {}),
+    });
+  }
+  if (parsed.length === 0) return null;
+  const matched = parsed.filter((row) => row.currency === want);
+  const pool = matched.length > 0 ? matched : parsed;
+  const rank = (type: string) => {
+    const index = order.indexOf(type);
+    return index === -1 ? order.length : index;
+  };
+  const ranked = [...pool].sort((a, b) => rank(a.type) - rank(b.type));
+  const best = ranked[0];
+  if (!best) return null;
+  const chosen = best.amount === 0 ? (ranked.find((row) => row.amount !== 0) ?? best) : best;
+  return {
+    amount: chosen.amount,
+    currency: chosen.currency,
+    ...(chosen.referenceDate ? { referenceDate: chosen.referenceDate } : {}),
+  };
 }
 
 /** Stable app id for an account: same bank account keeps the same id after a new consent. */
@@ -89,7 +152,7 @@ export function mapAccount(
     currency: 'EUR',
     balance: { amount: balance?.amount ?? 0, currency: balance?.currency ?? account.currency ?? 'EUR' },
     balanceUpdatedAt: balance?.referenceDate ?? nowIso,
-    kind: accountKind(account.cashAccountType),
+    kind: accountKind(account.cashAccountType, [account.name, account.product].filter(Boolean).join(' ') || undefined),
   };
 }
 

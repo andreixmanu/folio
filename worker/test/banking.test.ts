@@ -3,7 +3,17 @@ import { describe, expect, test, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { base64UrlDecode, base64UrlEncode } from '../src/banking/crypto';
 import { createEnableBankingProvider } from '../src/banking/enable-banking';
-import { dedupeById, mapEnableBankingTransactions, maskIban, stableAccountId, withoutSupersededPending, type EbTransaction } from '../src/banking/mapping';
+import {
+  accountKind,
+  dedupeById,
+  mapAccount,
+  mapEnableBankingTransactions,
+  maskIban,
+  pickAccountBalance,
+  stableAccountId,
+  withoutSupersededPending,
+  type EbTransaction,
+} from '../src/banking/mapping';
 import { createConsentState, verifyConsentState } from '../src/banking/state';
 import { MemoryBankStore } from '../src/banking/store';
 import type { BankProvider, BankTransaction } from '../src/banking/types';
@@ -140,6 +150,61 @@ describe('Enable Banking mapping', () => {
       ['a:1', 'booked'],
       ['a:2', 'pending'],
     ]);
+  });
+
+  test('savings use the booked balance, current accounts keep the available one', () => {
+    expect(accountKind('ONDP')).toBe('savings');
+    expect(accountKind('CACC', 'Conto deposito')).toBe('savings');
+    expect(accountKind('CARD', 'Savings card')).toBe('card');
+    expect(accountKind('CACC', 'Current')).toBe('current');
+    expect(accountKind(undefined, 'Revolut Vault')).toBe('savings');
+
+    const rows = [
+      { balance_type: 'ITAV', balance_amount: { amount: '0.50', currency: 'EUR' } },
+      { balance_type: 'CLBD', balance_amount: { amount: '8400.50', currency: 'EUR' }, reference_date: '2026-11-17' },
+      { balance_type: 'CLBD', balance_amount: { amount: '1.00', currency: 'USD' } },
+    ];
+    expect(pickAccountBalance(rows, { kind: 'savings', currency: 'EUR' })).toEqual({
+      amount: 8400.5,
+      currency: 'EUR',
+      referenceDate: '2026-11-17',
+    });
+    expect(pickAccountBalance(rows, { cashAccountType: 'ONDP', name: 'Overnight' })).toEqual({
+      amount: 8400.5,
+      currency: 'EUR',
+      referenceDate: '2026-11-17',
+    });
+    expect(pickAccountBalance(rows, { kind: 'current', currency: 'EUR' })).toEqual({ amount: 0.5, currency: 'EUR' });
+    expect(
+      pickAccountBalance(
+        [
+          { balance_type: 'ITAV', balance_amount: { amount: '0.00', currency: 'EUR' } },
+          { balance_type: 'XPCD', balance_amount: { amount: '50.00', currency: 'EUR' } },
+        ],
+        { kind: 'current' },
+      ),
+    ).toEqual({ amount: 50, currency: 'EUR' });
+    expect(
+      pickAccountBalance(
+        [
+          { balance_type: 'ITAV', balance_amount: { amount: '0.00', currency: 'EUR' } },
+          { balance_type: 'CLBD', balance_amount: { amount: '0.00', currency: 'EUR' }, reference_date: '2026-11-17' },
+        ],
+        { kind: 'savings' },
+      ),
+    ).toEqual({ amount: 0, currency: 'EUR', referenceDate: '2026-11-17' });
+    expect(pickAccountBalance([{ balance_type: 'ITAV', balance_amount: { amount: 'nope', currency: 'EUR' } }])).toBeNull();
+
+    const mapped = mapAccount(
+      'id',
+      'Revolut',
+      { providerAccountId: 'p', identityHash: 'h', name: 'Overnight', cashAccountType: 'ONDP', currency: 'EUR' },
+      { amount: 8400.5, currency: 'EUR' },
+      '2026-11-17T00:00:00.000Z',
+    );
+    expect(mapped.kind).toBe('savings');
+    expect(mapped.balance.amount).toBe(8400.5);
+    expect(mapped.iban).toBeUndefined();
   });
 
   test('maskIban and stable ids', async () => {
@@ -390,5 +455,83 @@ describe('bank routes with a fake provider', () => {
     );
     const state = new URL(((await res.json()) as { url: string }).url).searchParams.get('state')!;
     expect((await verifyConsentState(TOKEN, state, NOW))?.returnTo).toBeUndefined();
+  });
+
+  test('stores every linked balance, including a deposit whose available balance is not the deposit', async () => {
+    const calls: { id: string; hint?: { kind?: string; cashAccountType?: string; name?: string } }[] = [];
+    let depositReads = 0;
+    const provider: BankProvider = {
+      id: 'enablebanking',
+      async listInstitutions() {
+        return [{ name: 'Revolut', country: 'LT', psuTypes: ['personal'], beta: false }];
+      },
+      async startConsent(input) {
+        return { url: `https://auth.example/start?state=${encodeURIComponent(input.state)}`, authorizationId: 'auth-dep' };
+      },
+      async createSession() {
+        return {
+          sessionId: 'sess-dep',
+          institution: { name: 'Revolut', country: 'LT' },
+          accounts: [
+            { providerAccountId: 'main', identityHash: 'h-main', name: 'Current', cashAccountType: 'CACC', currency: 'EUR' },
+            { providerAccountId: 'dep', identityHash: 'h-dep', name: 'Overnight', cashAccountType: 'ONDP', currency: 'EUR' },
+            { providerAccountId: 'usd', identityHash: 'h-usd', name: 'USD', cashAccountType: 'CACC', currency: 'USD' },
+          ],
+        };
+      },
+      async getBalance(id, hint) {
+        calls.push({ id, ...(hint ? { hint } : {}) });
+        if (id === 'dep') {
+          depositReads += 1;
+          return pickAccountBalance(
+            [
+              { balance_type: 'ITAV', balance_amount: { amount: '0.50', currency: 'EUR' } },
+              {
+                balance_type: 'CLBD',
+                balance_amount: { amount: depositReads === 1 ? '8400.50' : '9000.00', currency: 'EUR' },
+                reference_date: '2026-11-17',
+              },
+            ],
+            hint,
+          );
+        }
+        if (id === 'usd') return { amount: 3, currency: 'USD' };
+        return { amount: 10.2, currency: 'EUR' };
+      },
+      async getTransactions() {
+        return { transactions: [] };
+      },
+    };
+    const store = new MemoryBankStore();
+    const app = createApp({ now: () => NOW, bank: { createProvider: () => provider, createStore: () => store } });
+    const env = configuredEnv();
+    const consent = await app.request(
+      '/bank/consents',
+      {
+        method: 'POST',
+        headers: { ...AUTH, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ institution: { name: 'Revolut', country: 'LT' }, returnTo: 'folio://budget' }),
+      },
+      env,
+    );
+    const state = new URL(((await consent.json()) as { url: string }).url).searchParams.get('state')!;
+    expect((await app.request(`/bank/callback?code=c&state=${encodeURIComponent(state)}`, {}, env)).status).toBe(200);
+    expect(store.accounts.size).toBe(3);
+
+    const listed = (await (await app.request('/bank/accounts', { headers: AUTH }, env)).json()) as {
+      accounts: { id: string; name: string; kind: string; balance: { amount: number; currency: string } }[];
+    };
+    expect(calls.map((call) => call.id).sort()).toEqual(['dep', 'main', 'usd']);
+    expect(calls.find((call) => call.id === 'dep')?.hint).toMatchObject({ cashAccountType: 'ONDP', name: 'Overnight' });
+    const deposit = listed.accounts.find((account) => account.kind === 'savings');
+    const main = listed.accounts.find((account) => account.name === 'Current');
+    expect(deposit).toMatchObject({ name: 'Overnight', balance: { amount: 8400.5, currency: 'EUR' } });
+    expect(main?.balance.amount).toBe(10.2);
+    expect(JSON.stringify(listed)).not.toMatch(/[A-Z]{2}\d{2}[A-Z0-9]{12,}/);
+
+    const refreshed = (await (await app.request('/bank/accounts?refresh=1', { headers: AUTH }, env)).json()) as typeof listed;
+    expect(calls.filter((call) => call.id === 'dep')).toHaveLength(2);
+    expect(refreshed.accounts.find((account) => account.kind === 'savings')?.balance.amount).toBe(9000);
+    expect(refreshed.accounts.reduce((sum, account) => sum + (account.balance.currency === 'EUR' ? account.balance.amount : 0), 0)).toBe(9010.2);
   });
 });

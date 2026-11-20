@@ -1,5 +1,5 @@
 import { signRs256Jwt } from './crypto';
-import { mapEnableBankingTransactions, parseAmount, type EbTransaction } from './mapping';
+import { mapEnableBankingTransactions, pickAccountBalance, type EbTransaction } from './mapping';
 import {
   BankProviderError,
   type BankProvider,
@@ -7,6 +7,7 @@ import {
   type ProviderAccount,
   type ProviderBalance,
   type ProviderSession,
+  type BalanceHint,
   type StartConsentInput,
   type StartConsentResult,
   type TransactionPage,
@@ -46,9 +47,6 @@ type EbSessionAccount = {
 };
 
 type EbBalance = { balance_amount?: { amount?: string; currency?: string }; balance_type?: string; reference_date?: string };
-
-/** Balance types, best first (Berlin Group / ISO 20022). */
-const BALANCE_PREFERENCE = ['ITAV', 'CLAV', 'ITBD', 'XPCD', 'CLBD', 'OPAV', 'PRCD', 'OTHR'];
 
 const JWT_TTL_SEC = 3600;
 
@@ -152,23 +150,12 @@ export function createEnableBankingProvider(options: EnableBankingOptions): Bank
       };
     },
 
-    async getBalance(providerAccountId: string): Promise<ProviderBalance | null> {
+    async getBalance(providerAccountId: string, hint?: BalanceHint): Promise<ProviderBalance | null> {
       const data = await call<{ balances?: EbBalance[] }>(
         'GET',
         `/accounts/${encodeURIComponent(providerAccountId)}/balances`,
       );
-      const balances = data.balances ?? [];
-      const ranked = [...balances].sort(
-        (a, b) => rank(a.balance_type) - rank(b.balance_type),
-      );
-      const best = ranked[0];
-      const amount = parseAmount(best?.balance_amount?.amount);
-      if (!best || amount === null) return null;
-      return {
-        amount,
-        currency: best.balance_amount?.currency ?? 'EUR',
-        ...(best.reference_date ? { referenceDate: best.reference_date } : {}),
-      };
+      return pickAccountBalance(data.balances ?? [], hint);
     },
 
     async getTransactions(providerAccountId, accountId, query: TransactionPageQuery): Promise<TransactionPage> {
@@ -190,7 +177,3 @@ export function createEnableBankingProvider(options: EnableBankingOptions): Bank
   };
 }
 
-function rank(type: string | undefined): number {
-  const i = BALANCE_PREFERENCE.indexOf(type ?? '');
-  return i === -1 ? BALANCE_PREFERENCE.length : i;
-}

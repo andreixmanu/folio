@@ -4,7 +4,7 @@ import { requireAppToken } from '../auth';
 import type { Env } from '../env';
 import { readBankConfig, type BankConfig } from './config';
 import { createEnableBankingProvider, type FetchLike } from './enable-banking';
-import { dedupeById, mapAccount, stableAccountId, withoutSupersededPending } from './mapping';
+import { accountKind, dedupeById, mapAccount, stableAccountId, withoutSupersededPending } from './mapping';
 import { createConsentState, verifyConsentState } from './state';
 import { D1BankStore, type BankStore, type StoredAccount } from './store';
 import { BankProviderError, type BankProvider, type Institution } from './types';
@@ -192,7 +192,14 @@ export function registerBankRoutes(app: Hono<{ Bindings: Env }>, deps: BankDeps 
       });
       for (const account of session.accounts) {
         const id = await stableAccountId(institutionName, account.identityHash);
-        const balance = await provider.getBalance(account.providerAccountId).catch(() => null);
+        const balance = await provider
+          .getBalance(account.providerAccountId, {
+            ...(account.name ? { name: account.name } : {}),
+            ...(account.product ? { product: account.product } : {}),
+            ...(account.currency ? { currency: account.currency } : {}),
+            ...(account.cashAccountType ? { cashAccountType: account.cashAccountType } : {}),
+          })
+          .catch(() => null);
         const mapped = mapAccount(id, institutionName, account, balance, nowIso);
         await store.upsertAccount(
           { ...mapped, sessionId: session.sessionId, providerAccountId: account.providerAccountId },
@@ -222,10 +229,18 @@ export function registerBankRoutes(app: Hono<{ Bindings: Env }>, deps: BankDeps 
       const nowIso = new Date(now()).toISOString();
       accounts = await Promise.all(
         accounts.map(async (a): Promise<StoredAccount> => {
-          const balance = await provider.getBalance(a.providerAccountId).catch(() => null);
+          const balance = await provider
+            .getBalance(a.providerAccountId, {
+              kind: a.kind,
+              name: a.name,
+              currency: a.balance.currency,
+            })
+            .catch(() => null);
           if (!balance) return a;
+          const kind = a.kind !== 'savings' && a.kind !== 'card' && accountKind(undefined, a.name) === 'savings' ? 'savings' : a.kind;
           const next = {
             ...a,
+            kind,
             balance: { amount: balance.amount, currency: balance.currency },
             balanceUpdatedAt: balance.referenceDate ?? nowIso,
           };
