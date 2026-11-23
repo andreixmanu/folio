@@ -1,6 +1,12 @@
 import { screen } from '@testing-library/react-native';
 
-import { labelBudgetAccounts, splitEurBalances, sumEurBalances } from '@/features/budget/account-labels';
+import {
+  ESTIMATED_DEPOSIT_ID,
+  labelBudgetAccounts,
+  splitEurBalances,
+  sumEurBalances,
+  withEstimatedDeposit,
+} from '@/features/budget/account-labels';
 import { BudgetHero } from '@/features/budget/components/budget-hero';
 import type { Account } from '@/features/budget/model';
 import { formatMoney } from '@/lib/format';
@@ -59,5 +65,30 @@ describe('Revolut account labels and euro totals', () => {
       `${formatMoney(split.liquidity)} liquidi · ${formatMoney(split.deposit)} in deposito`,
     );
     expect(screen.getByText('Conto deposito')).toBeTruthy();
+  });
+
+  test('without a linked savings account the estimate is a stimato card in the total', async () => {
+    const current = revolut({ id: 'main', kind: 'current', name: 'Revolut', balance: { amount: 8.09, currency: 'EUR' } });
+    const shown = withEstimatedDeposit([current], 563);
+    expect(shown.map((account) => account.id)).toEqual(['main', ESTIMATED_DEPOSIT_ID]);
+    expect(shown[1]).toMatchObject({ name: 'Conto deposito', institutionName: 'stimato', kind: 'savings' });
+    const split = splitEurBalances(shown);
+    expect(split).toEqual({ liquidity: 8.09, deposit: 563, total: 571.09 });
+    expect(sumEurBalances(shown)).toBe(571.09);
+
+    await renderWithProviders(<BudgetHero total={split.total} accounts={shown} masked={false} />);
+    expect(screen.getByText('stimato')).toBeTruthy();
+    expect(screen.getByTestId('budget-balance-split').props.children).toBe(
+      `${formatMoney(split.liquidity)} liquidi · ${formatMoney(split.deposit)} in deposito`,
+    );
+  });
+
+  test('a linked savings account keeps its balance and drops the estimate', () => {
+    const current = revolut({ id: 'main', kind: 'current', balance: { amount: 8.09, currency: 'EUR' } });
+    const savings = revolut({ id: 'dep', kind: 'savings', balance: { amount: 900, currency: 'EUR' } });
+    const shown = withEstimatedDeposit([savings, current], 563);
+    expect(shown.map((account) => account.id)).toEqual(['dep', 'main']);
+    expect(sumEurBalances(shown)).toBe(908.09);
+    expect(withEstimatedDeposit([current], 0).map((account) => account.id)).toEqual(['main']);
   });
 });

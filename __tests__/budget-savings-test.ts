@@ -1,5 +1,11 @@
-import { totalIncome, totalSpent } from '@/features/budget/analytics';
-import { applyCategories, categorize, isInterestCredit, isSavingsMove } from '@/features/budget/categorize';
+import { monthlyTrend, spendingByCategory, totalIncome, totalSpent } from '@/features/budget/analytics';
+import {
+  applyCategories,
+  categorize,
+  estimatedDepositBalance,
+  isInterestCredit,
+  isSavingsMove,
+} from '@/features/budget/categorize';
 import { detectRecurring } from '@/features/budget/recurring';
 import { money, type Transaction } from '@/features/budget/model';
 
@@ -27,6 +33,57 @@ describe('Revolut deposit account (conto deposito)', () => {
       expect(isSavingsMove(row)).toBe(true);
       expect(categorize(row, { userRules: [] })).toEqual({ categoryId: 'transfers', source: 'builtin' });
     }
+  });
+
+  test('prefixed and truncated conto deposito notes are giroconti, anywhere in the text', () => {
+    const shapes = [
+      { id: 'to', amount: -100, remittanceInformation: 'To Conto deposito senza vincoli' },
+      { id: 'from', amount: 40, remittanceInformation: 'From Conto deposito senza vincoli' },
+      { id: 'investimento', amount: 25, remittanceInformation: 'Investimento from Conto deposito senza vincoli' },
+      { id: 'rata', amount: 10, remittanceInformation: 'Rata macchina from Conto deposito senza vincoli' },
+      { id: 'inviato', amount: 8, remittanceInformation: 'Inviato da Revolut from Conto deposito ...' },
+      { id: 'regalo', amount: 5, remittanceInformation: 'Regalo X from Conto deposito senza vincoli' },
+      { id: 'trunc', amount: 3, remittanceInformation: 'ABC123 from Conto deposito senz...' },
+      { id: 'mid-to', amount: -2, remittanceInformation: 'nota TO Conto Deposito fine mese' },
+      { id: 'mid-from', amount: 1, remittanceInformation: 'xxx FROM conto deposito yyy' },
+    ];
+    const rows = applyCategories(
+      [
+        ...shapes.map((shape) =>
+          tx({ id: shape.id, amount: money(shape.amount), remittanceInformation: shape.remittanceInformation, bankTransactionCode: 'TRANSFER' }),
+        ),
+        tx({ id: 'interest', amount: money(1.37), remittanceInformation: 'Interessi Conto deposito', bankTransactionCode: 'TRANSFER' }),
+        tx({ id: 'pocket', amount: money(-50), remittanceInformation: 'To EUR MB:00000000-0000-4000-8000-000000000000' }),
+        tx({ id: 'shop', amount: money(-12), creditorName: 'ESSELUNGA', bankTransactionCode: 'CARD_PAYMENT' }),
+      ],
+      [],
+    );
+
+    for (const shape of shapes) {
+      expect(rows.find((row) => row.id === shape.id)?.categoryId).toBe('transfers');
+    }
+    expect(rows.find((row) => row.id === 'interest')?.categoryId).toBe('interest');
+    expect(totalSpent(rows, RANGE)).toBe(12);
+    expect(totalIncome(rows, RANGE)).toBe(1.37);
+    expect(spendingByCategory(rows, RANGE).map((row) => row.categoryId)).toEqual(['groceries']);
+    expect(monthlyTrend(rows, 1, new Date('2026-11-15T12:00:00Z'))[0]?.spent).toBe(12);
+    // Outflows 100+2, inflows 40+25+10+8+5+3+1. Interest, the pocket and the shop stay out.
+    expect(estimatedDepositBalance(rows)).toBe(100 + 2 - 40 - 25 - 10 - 8 - 5 - 3 - 1);
+  });
+
+  test('the deposit estimate ignores interest and never goes below zero', () => {
+    expect(
+      estimatedDepositBalance([
+        tx({ amount: money(-10), remittanceInformation: 'To Conto deposito senza vincoli' }),
+        tx({ amount: money(40), remittanceInformation: 'From Conto deposito senza vincoli' }),
+        tx({ amount: money(1.5), remittanceInformation: 'Interessi Conto deposito' }),
+      ]),
+    ).toBe(0);
+    expect(
+      estimatedDepositBalance([
+        tx({ amount: money(-4, 'USD'), remittanceInformation: 'To Conto deposito senza vincoli' }),
+      ]),
+    ).toBe(0);
   });
 
   test('English savings, vault and pocket wording is recognised', () => {

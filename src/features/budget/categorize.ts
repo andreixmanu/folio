@@ -9,6 +9,7 @@ import { containsPhrase, foldLight, merchantKeyFor, tokenize } from './merchant'
 import {
   cashDirection,
   counterpartyRaw,
+  fromCents,
   toCents,
   type CategoryId,
   type CategorySource,
@@ -327,6 +328,39 @@ export function isInterestCredit(
   return INTEREST_PHRASES.some((phrase) => containsPhrase(haystack, phrase));
 }
 
+type DepositLegSource = Pick<Transaction, 'amount' | 'creditorName' | 'debtorName' | 'remittanceInformation'>;
+
+/**
+ * “to conto deposito” / “from conto deposito” anywhere in the note or the
+ * counterparty, including a free-text prefix and a truncated ending.
+ * Both phrases at once is ambiguous and counts as neither.
+ */
+function contoDepositoLeg(tx: DepositLegSource): 'to' | 'from' | null {
+  const haystack = foldLight(`${counterpartyRaw(tx)} ${tx.remittanceInformation ?? ''}`);
+  const to = containsPhrase(haystack, 'to conto deposito');
+  const from = containsPhrase(haystack, 'from conto deposito');
+  if (to === from) return null;
+  return to ? 'to' : 'from';
+}
+
+/**
+ * Euros parked in the deposit the bank does not list: outflows to it minus
+ * inflows from it, never below 0. Interest is not a leg. Pass the deduped
+ * feed so a pending row and its booked copy are not both counted.
+ */
+export function estimatedDepositBalance(txs: readonly DepositLegSource[]): number {
+  let cents = 0;
+  for (const tx of txs) {
+    const currency = tx.amount.currency?.trim().toUpperCase();
+    if (currency && currency !== 'EUR') continue;
+    const amount = tx.amount.amount;
+    if (!Number.isFinite(amount) || amount === 0) continue;
+    const leg = contoDepositoLeg(tx);
+    if ((leg === 'to' && amount < 0) || (leg === 'from' && amount > 0)) cents -= toCents(amount);
+  }
+  return fromCents(cents < 0 ? 0 : cents);
+}
+
 /**
  * Principal moving between the current account and Andrei's own savings /
  * deposit account (Revolut “Conto deposito senza vincoli”, vaults, pockets).
@@ -339,6 +373,7 @@ export function isSavingsMove(
   >,
 ): boolean {
   if (tx.amount.amount === 0) return false;
+  if (contoDepositoLeg(tx)) return true;
   const remittance = tx.remittanceInformation?.trim() ?? '';
   const haystack = foldLight(`${counterpartyRaw(tx)} ${remittance}`);
   if (SAVINGS_STRONG_PHRASES.some((phrase) => containsPhrase(haystack, phrase))) return true;

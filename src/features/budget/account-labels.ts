@@ -6,7 +6,10 @@
  */
 
 import { normalizeMerchant } from './merchant';
-import { sumAmounts, type Account } from './model';
+import { money, sumAmounts, type Account } from './model';
+
+/** Synthetic id. Not a bank account, so it never collides with a synced one. */
+export const ESTIMATED_DEPOSIT_ID = 'estimated-conto-deposito';
 
 export type LabelableAccount = {
   id: string;
@@ -229,6 +232,27 @@ export function splitEurBalances(
     deposit: sumAmounts(deposit),
     total: sumAmounts([...liquidity, ...deposit]),
   };
+}
+
+/**
+ * No linked savings account: append the giroconto estimate as “Conto deposito”.
+ * A real savings balance replaces it, so the two are never added together.
+ * `0` leaves the list unchanged.
+ */
+export function withEstimatedDeposit(accounts: readonly Account[], depositEuros: number): Account[] {
+  if (!(depositEuros > 0) || accounts.some((account) => account.kind === 'savings')) return [...accounts];
+  const card: Account = {
+    id: ESTIMATED_DEPOSIT_ID,
+    provider: 'estimated',
+    name: 'Conto deposito',
+    // AccountStrip prints this under the name when there is no IBAN.
+    institutionName: 'stimato',
+    currency: 'EUR',
+    balance: money(depositEuros),
+    balanceUpdatedAt: '',
+    kind: 'savings',
+  };
+  return [...accounts, card];
 }
 
 /** Euro balances only. A missing currency counts as EUR, so a USD pocket is left out. */

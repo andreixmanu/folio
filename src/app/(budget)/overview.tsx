@@ -15,13 +15,14 @@ import {
   SectionTitle,
   Skeleton,
 } from '@/components/ui';
-import { sumEurBalances } from '@/features/budget/account-labels';
+import { sumEurBalances, withEstimatedDeposit } from '@/features/budget/account-labels';
 import {
   monthSpendComparison,
   monthToDateCumulative,
   recentTransactions,
   topCategoryShares,
 } from '@/features/budget/analytics';
+import { estimatedDepositBalance } from '@/features/budget/categorize';
 import { BudgetHero, CategorySpendRow, RecurringPaymentRow, TransactionRow } from '@/features/budget/components';
 import { toISODate } from '@/features/budget/dates';
 import { useAccounts, useCategorizedTransactions, useRecurring, useRefreshBudget } from '@/features/budget/hooks';
@@ -87,7 +88,12 @@ export default function OverviewScreen() {
 
   const accounts = accountsQuery.data;
   const transactions = transactionsQuery.data;
-  const total = accounts ? sumEurBalances(accounts) : 0;
+  // The deposit account is not in the bank feed. Until its moves are loaded the
+  // card is omitted; once they are, Saldo totale includes the estimate.
+  const shownAccounts = accounts
+    ? withEstimatedDeposit(accounts, transactions ? estimatedDepositBalance(transactions) : 0)
+    : [];
+  const total = sumEurBalances(shownAccounts);
   const comparison = transactions ? monthSpendComparison(transactions, now) : null;
   const cumulative = transactions ? monthToDateCumulative(transactions, now) : null;
   const categories = transactions ? topCategoryShares(transactions, now, TOP_CATEGORIES) : [];
@@ -120,7 +126,7 @@ export default function OverviewScreen() {
         )
       ) : (
         <>
-          <BudgetHero total={total} accounts={accounts} masked={masked} />
+          <BudgetHero total={total} accounts={shownAccounts} masked={masked} />
 
           {!transactions || !comparison || !cumulative ? (
             transactionsQuery.isError ? (

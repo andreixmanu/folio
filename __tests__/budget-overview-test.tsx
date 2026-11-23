@@ -4,13 +4,14 @@ import { View } from 'react-native';
 import { router } from 'expo-router';
 
 import OverviewScreen from '@/app/(budget)/overview';
+import { sumEurBalances, withEstimatedDeposit } from '@/features/budget/account-labels';
 import { monthSpendComparison, recentTransactions, topCategoryShares } from '@/features/budget/analytics';
 import { CategoryBadge } from '@/features/budget/components';
 import { MoneyText } from '@/features/budget/components/money-text';
-import { applyCategories } from '@/features/budget/categorize';
+import { applyCategories, estimatedDepositBalance } from '@/features/budget/categorize';
 import { budgetSource } from '@/features/budget/data-source';
 import { createMockBudgetData } from '@/features/budget/mock-data';
-import { CATEGORY_IDS, DEFAULT_BUDGETS, sumAmounts, type Account } from '@/features/budget/model';
+import { CATEGORY_IDS, DEFAULT_BUDGETS, type Account } from '@/features/budget/model';
 import { detectRecurring, upcomingPayments } from '@/features/budget/recurring';
 import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 import { formatMoney } from '@/lib/format';
@@ -79,15 +80,17 @@ describe('budget overview', () => {
     expect(screen.getByRole('header', { name: 'Panoramica' })).toBeTruthy();
     expect(screen.queryByTestId('mode-switch')).toBeNull();
 
-    expect(await screen.findByTestId('budget-total')).toBeTruthy();
+    expect(await screen.findByText('stimato')).toBeTruthy();
     const now = new Date();
     const data = createMockBudgetData(now);
     const txs = applyCategories(data.transactions, [], {});
-    const total = sumAmounts(data.accounts.map((account) => account.balance.amount));
+    const shown = withEstimatedDeposit(data.accounts, estimatedDepositBalance(data.transactions));
+    const total = sumEurBalances(shown);
     const comparison = monthSpendComparison(txs, now);
 
     expect(screen.getByText('Saldo totale')).toBeTruthy();
     expect(screen.getByTestId('budget-total').props.accessibilityLabel).toBe(formatMoney(total));
+    expect(screen.getByText('Conto deposito')).toBeTruthy();
     expect(within(screen.getByTestId('budget-account-acc-revolut')).getByText('Revolut')).toBeTruthy();
     expect(within(screen.getByTestId('budget-account-acc-revolut')).getByText('•• 7390')).toBeTruthy();
     expect(within(screen.getByTestId('budget-account-acc-aurora')).getByText('Conto corrente')).toBeTruthy();
