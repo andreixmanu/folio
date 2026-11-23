@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { dayUTC, changingSteps, coverWindow, instrumentKey, sameInstrument, toEur, windowStart, type Point, type QtyStep } from '../market/series';
+import { dayUTC, changingSteps, coverWindow, historySpanSec, instrumentKey, sameInstrument, toEur, windowStart, type Point, type QtyStep } from '../market/series';
 import { fetchFx } from '../market/fx';
 import { fetchYahooChart, fetchYahooSearch, pickSearchHit, priceScale, yahooSymbol } from '../market/yahoo';
 import { FlexError, getPositions, type FlexDeps } from './index';
@@ -21,7 +21,25 @@ import type { FlexTrade, IbkrPosition } from './parse';
  */
 
 const DAY = 86_400;
+/** Extra daily bars so the prior session can seed the drawn window. */
+const RANGE_PAD_DAYS = 7;
 const RAW_TTL: Record<'15m' | '1d', number> = { '15m': 300, '1d': 6 * 3600 };
+
+export type HistoryRange = '1D' | '1W' | '1M' | '1Y' | 'ALL';
+
+/**
+ * Yahoo `period1` for the chart range. `ALL` keeps the ten-year daily pull.
+ * Shorter ranges ask only for the window plus a few days. 1D stays on the
+ * existing six-day 15-minute pull. `/history` still returns the same JSON,
+ * so the current app works against this worker and the one already deployed.
+ */
+export function yahooPeriodStart(nowSec: number, range: HistoryRange): number {
+  if (range === 'ALL') return nowSec - (10 * 365 + RANGE_PAD_DAYS) * DAY;
+  if (range === '1D') return nowSec - 6 * DAY;
+  const span = historySpanSec(range);
+  return nowSec - (span ?? 0) - RANGE_PAD_DAYS * DAY;
+}
+
 const SYM_TTL_SEC = 7 * 86_400;
 const SYM_MISS_TTL_SEC = 6 * 3600;
 const FX_TTL_SEC = 12 * 3600;
@@ -147,17 +165,19 @@ async function rawBars(
   deps: Deps,
   position: IbkrPosition,
   id: string,
-  interval: '15m' | '1d',
+  range: HistoryRange,
   nowSec: number,
 ): Promise<Point[] | null> {
+  const interval: '15m' | '1d' = range === '1D' ? '15m' : '1d';
   const kv = kvNamespace(env);
-  const key = `yraw:v1:${id}:${interval}`;
+  // The range is part of the key so a 1W fill is not served as 1Y.
+  const key = `yraw:v1:${id}:${range}`;
   const cached = await kvGet<RawCache>(kv, key);
   if (cached && fresh(cached.at, nowSec * 1000, RAW_TTL[interval]) && cached.points.length) return cached.points;
 
   const symbols = await symbolCandidates(env, deps, position, id, nowSec * 1000);
   const period2 = nowSec;
-  const period1 = interval === '15m' ? nowSec - 6 * DAY : nowSec - (10 * 365 + 7) * DAY;
+  const period1 = yahooPeriodStart(nowSec, range);
   for (const symbol of symbols) {
     const chart = await fetchYahooChart(deps.fetch, symbol, interval, period1, period2, 4_000);
     const scale = chart ? priceScale(chart.currency, position.currency) : null;
@@ -193,7 +213,7 @@ export async function mapPool<T, R>(items: readonly T[], limit: number, fn: (ite
 export async function loadIbkrHistory(
   env: Env,
   deps: Deps,
-  range: '1D' | '1W' | '1M' | '1Y' | 'ALL',
+  range: HistoryRange,
 ): Promise<IbkrHistory | undefined> {
   let positions;
   try {
@@ -207,7 +227,6 @@ export async function loadIbkrHistory(
 
   const nowSec = Math.floor(deps.now() / 1000);
   const fromSec = windowStart(nowSec, range);
-  const interval: '15m' | '1d' = range === '1D' ? '15m' : '1d';
   const fxStart = dayUTC(fromSec - 14 * DAY);
   const fxEnd = dayUTC(nowSec);
   const fx = await fxBook(env, deps, stocks.map((p) => p.currency), fxStart, fxEnd, deps.now());
@@ -216,7 +235,7 @@ export async function loadIbkrHistory(
   const series = await mapPool(stocks, 4, async (position) => {
     const id = instrumentKey(position);
     const quantities = changingSteps(position.quantity, tradesFor(position, trades));
-    const raw = await rawBars(env, deps, position, id, interval, nowSec);
+    const raw = await rawBars(env, deps, position, id, range, nowSec);
     const book = position.currency.toUpperCase() === 'EUR' ? new Map<string, number>() : fx.get(position.currency.toUpperCase());
     const eur = raw && (position.currency.toUpperCase() === 'EUR' || book) ? toEur(raw, position.currency, book ?? new Map()) : [];
     const points = coverWindow(eur, fromSec, nowSec);

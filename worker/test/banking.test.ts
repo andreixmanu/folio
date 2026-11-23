@@ -275,6 +275,16 @@ describe('pending versus booked', () => {
     const page = await store.listTransactions({ limit: 10 });
     expect(page.transactions.map((row) => [row.id, row.status])).toEqual([['acc:T9', 'booked']]);
   });
+
+  test('listing a page does not scan pending rows that were not matched on write', async () => {
+    const store = new MemoryBankStore();
+    const pending = movement({ id: hash, status: 'pending' });
+    const booked = movement({ id: 'acc:T9', status: 'booked', providerRefs: ['T9'] });
+    store.transactions.set(pending.id, pending);
+    store.transactions.set(booked.id, booked);
+    const page = await store.listTransactions({ limit: 10 });
+    expect(page.transactions.map((row) => row.id).sort()).toEqual([booked.id, pending.id].sort());
+  });
 });
 
 describe('consent state', () => {

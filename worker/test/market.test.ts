@@ -13,6 +13,7 @@ import {
 } from '../src/market/series';
 import { parseFx } from '../src/market/fx';
 import { parseYahooSpark, pickSearchHit, priceScale, yahooSymbol } from '../src/market/yahoo';
+import { yahooPeriodStart } from '../src/ibkr/history';
 import { buildQuoteBook, quoteTiming, scaleHit, type QuoteHit } from '../src/ibkr/quotes';
 import type { IbkrPosition } from '../src/ibkr/parse';
 
@@ -188,6 +189,41 @@ describe('GET /history IBKR block', () => {
     const again = await app.request('/history?range=1W', { headers: { 'X-Folio-Token': TOKEN } }, env);
     expect(again.status).toBe(200);
     expect(fetch.mock.calls.length).toBe(calls);
+  });
+
+  test('asks Yahoo for the range on screen and does not reuse a shorter cache', async () => {
+    const { app, fetch, env, kv } = setup();
+    const nowSec = NOW / 1000;
+    await app.request('/history?range=1W', { headers: { 'X-Folio-Token': TOKEN } }, env);
+    const weekUrls = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/chart/ACME'));
+    expect(weekUrls.length).toBeGreaterThan(0);
+    const week = new URL(weekUrls[0]!);
+    expect(week.searchParams.get('interval')).toBe('1d');
+    expect(Number(week.searchParams.get('period1'))).toBe(yahooPeriodStart(nowSec, '1W'));
+    expect(nowSec - Number(week.searchParams.get('period1'))).toBeLessThan(40 * DAY);
+    expect([...kv.store.keys()].filter((key) => key.startsWith('yraw:'))).toEqual(['yraw:v1:c:222:1W']);
+
+    const afterWeek = fetch.mock.calls.length;
+    await app.request('/history?range=1Y', { headers: { 'X-Folio-Token': TOKEN } }, env);
+    expect(fetch.mock.calls.length).toBeGreaterThan(afterWeek);
+    const yearUrls = fetch.mock.calls
+      .slice(afterWeek)
+      .map(([url]) => String(url))
+      .filter((url) => url.includes('/chart/ACME'));
+    expect(Number(new URL(yearUrls[0]!).searchParams.get('period1'))).toBe(yahooPeriodStart(nowSec, '1Y'));
+    expect(kv.store.has('yraw:v1:c:222:1Y')).toBe(true);
+    expect(kv.store.has('yraw:v1:c:222:1W')).toBe(true);
+
+    const afterYear = fetch.mock.calls.length;
+    await app.request('/history?range=ALL', { headers: { 'X-Folio-Token': TOKEN } }, env);
+    const allUrls = fetch.mock.calls
+      .slice(afterYear)
+      .map(([url]) => String(url))
+      .filter((url) => url.includes('/chart/ACME'));
+    const allStart = Number(new URL(allUrls[0]!).searchParams.get('period1'));
+    expect(allStart).toBe(yahooPeriodStart(nowSec, 'ALL'));
+    expect(nowSec - allStart).toBeGreaterThan(9 * 365 * DAY);
+    expect(kv.store.has('yraw:v1:c:222:1d')).toBe(false);
   });
 
   test('without a token the history stays public and does not fetch IBKR prices', async () => {

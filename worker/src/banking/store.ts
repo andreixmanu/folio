@@ -245,7 +245,6 @@ export class D1BankStore implements BankStore {
   }
 
   async listTransactions(q: TransactionListQuery): Promise<TransactionListPage> {
-    await this.purgeSuperseded([]);
     const where: string[] = [];
     const args: unknown[] = [];
     const add = (sql: string, value: unknown) => {
@@ -382,7 +381,6 @@ export class MemoryBankStore implements BankStore {
     return added;
   }
   async listTransactions(q: TransactionListQuery): Promise<TransactionListPage> {
-    for (const id of supersededPendingIds([...this.transactions.values()])) this.transactions.delete(id);
     const after = decodeListCursor(q.cursor);
     const all = [...this.transactions.values()]
       .filter((t) => (!q.accountId || t.accountId === q.accountId) && (!q.from || t.bookingDate >= q.from) && (!q.to || t.bookingDate <= q.to))
