@@ -1,8 +1,10 @@
 /**
  * Client-side filters for the movements list.
  * An empty account or category list means that dimension is not constrained.
+ * Conto deposito giroconti are always omitted.
  */
 
+import { isContoDepositoMove } from './categorize';
 import { displayMerchant, foldLight } from './merchant';
 import { counterpartyRaw, type CategoryId, type CategorySource, type Transaction } from './model';
 
@@ -29,6 +31,7 @@ function searchHaystack(tx: Transaction): string {
 export function filterTransactions(txs: readonly Transaction[], filters: TxFilters): Transaction[] {
   const needle = foldLight(filters.query);
   return txs.filter((tx) => {
+    if (isContoDepositoMove(tx)) return false;
     if (needle && !searchHaystack(tx).includes(needle)) return false;
     if (filters.accountIds.length > 0 && !filters.accountIds.includes(tx.accountId)) return false;
     if (filters.categoryIds.length > 0 && (!tx.categoryId || !filters.categoryIds.includes(tx.categoryId))) {

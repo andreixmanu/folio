@@ -344,6 +344,14 @@ function contoDepositoLeg(tx: DepositLegSource): 'to' | 'from' | null {
 }
 
 /**
+ * Giroconto to or from Revolut “Conto deposito senza vincoli”.
+ * Interest (“Interessi Conto deposito”) is not one: it has neither leg.
+ */
+export function isContoDepositoMove(tx: DepositLegSource): boolean {
+  return contoDepositoLeg(tx) != null;
+}
+
+/**
  * Euros parked in the deposit the bank does not list: outflows to it minus
  * inflows from it, never below 0. Interest is not a leg. Pass the deduped
  * feed so a pending row and its booked copy are not both counted.

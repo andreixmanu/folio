@@ -3,6 +3,7 @@
  * Spending is outflows excluding transfers. Income is inflows categorised as income or interest.
  */
 
+import { isContoDepositoMove } from './categorize';
 import { addDays, addMonths, dayOfMonth, daysBetween, daysInMonth, endOfMonth, startOfMonth, toISODate, yearMonth } from './dates';
 import { displayMerchant } from './merchant';
 import {
@@ -247,6 +248,7 @@ export function merchantsForCategory(
 ): MerchantSpend[] {
   const buckets = new Map<string, { cents: number; count: number }>();
   for (const tx of txs) {
+    if (isContoDepositoMove(tx)) continue;
     if (!isSpent(tx) || tx.categoryId !== categoryId || !inRange(tx.bookingDate, range)) continue;
     const key = tx.merchantKey?.trim() || '';
     if (!key) continue;
@@ -333,11 +335,12 @@ export function formatDayLabel(iso: string, today: string): string {
   return `${day} ${month}`;
 }
 
-/** Sections newest-first. Transactions keep their incoming order inside the day. */
+/** Sections newest-first. Conto deposito giroconti are left out, so a day that only had them is not a section. */
 export function groupByDay(txs: readonly Transaction[], now: Date = new Date()): DaySection[] {
   const today = toISODate(now);
   const groups = new Map<string, Transaction[]>();
   for (const tx of txs) {
+    if (isContoDepositoMove(tx)) continue;
     const bucket = groups.get(tx.bookingDate);
     if (bucket) bucket.push(tx);
     else groups.set(tx.bookingDate, [tx]);
@@ -352,10 +355,11 @@ export function groupByDay(txs: readonly Transaction[], now: Date = new Date()):
     }));
 }
 
-/** Newest transactions first. A non-positive `limit` returns an empty list. */
+/** Newest transactions first, skipping conto deposito giroconti. A non-positive `limit` returns an empty list. */
 export function recentTransactions(txs: readonly Transaction[], limit = 5): Transaction[] {
   const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
-  return [...txs]
+  return txs
+    .filter((tx) => !isContoDepositoMove(tx))
     .sort((a, b) => b.bookingDate.localeCompare(a.bookingDate) || b.id.localeCompare(a.id))
     .slice(0, cap);
 }
@@ -424,6 +428,7 @@ export function transactionsForCategory(
 ): Transaction[] {
   return txs
     .filter((tx) => {
+      if (isContoDepositoMove(tx)) return false;
       if (!inRange(tx.bookingDate, range)) return false;
       const id = tx.categoryId ?? 'other';
       if (id !== categoryId) return false;

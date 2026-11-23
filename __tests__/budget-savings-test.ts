@@ -1,13 +1,24 @@
-import { monthlyTrend, spendingByCategory, totalIncome, totalSpent } from '@/features/budget/analytics';
+import {
+  groupByDay,
+  merchantsForCategory,
+  monthlyTrend,
+  recentTransactions,
+  spendingByCategory,
+  totalIncome,
+  totalSpent,
+  transactionsForCategory,
+} from '@/features/budget/analytics';
 import {
   applyCategories,
   categorize,
   estimatedDepositBalance,
+  isContoDepositoMove,
   isInterestCredit,
   isSavingsMove,
 } from '@/features/budget/categorize';
-import { detectRecurring } from '@/features/budget/recurring';
 import { money, type Transaction } from '@/features/budget/model';
+import { detectRecurring } from '@/features/budget/recurring';
+import { EMPTY_FILTERS, filterTransactions } from '@/features/budget/transactions-view';
 
 /** Synthetic rows shaped like the Revolut open-banking feed. No real data. */
 function tx(partial: Partial<Transaction> = {}): Transaction {
@@ -163,5 +174,116 @@ describe('Revolut deposit account (conto deposito)', () => {
     const [result] = applyCategories([row], [], { manual: 'shopping' });
     expect(result?.categoryId).toBe('shopping');
     expect(result?.categorySource).toBe('user');
+  });
+
+  test('lists omit conto deposito giroconti and drop days that only had them', () => {
+    const rows = applyCategories(
+      [
+        tx({ id: 'to', bookingDate: '2026-11-10', amount: money(-100), remittanceInformation: 'To Conto deposito senza vincoli' }),
+        tx({ id: 'from', bookingDate: '2026-11-09', amount: money(40), remittanceInformation: 'From Conto deposito senza vincoli' }),
+        tx({ id: 'investimento', bookingDate: '2026-11-09', amount: money(25), remittanceInformation: 'Investimento from Conto deposito senza vincoli' }),
+        tx({ id: 'rata', bookingDate: '2026-11-06', amount: money(10), remittanceInformation: 'Rata macchina from Conto deposito senza vincoli' }),
+        tx({ id: 'regalo', bookingDate: '2026-11-06', amount: money(5), remittanceInformation: 'Regalo X from Conto deposito senza vincoli' }),
+        tx({ id: 'trunc', bookingDate: '2026-11-05', amount: money(3), remittanceInformation: 'ABC123 from Conto deposito senz...' }),
+        tx({ id: 'only-day', bookingDate: '2026-11-01', amount: money(-7), remittanceInformation: 'To Conto deposito senza vincoli' }),
+        tx({ id: 'interest', bookingDate: '2026-11-02', amount: money(1.37), remittanceInformation: 'Interessi Conto deposito' }),
+        tx({ id: 'shop', bookingDate: '2026-11-08', amount: money(-12), creditorName: 'ESSELUNGA', bankTransactionCode: 'CARD_PAYMENT' }),
+        tx({ id: 'person', bookingDate: '2026-11-07', amount: money(-9), creditorName: 'Marco B.', remittanceInformation: 'Regalo compleanno' }),
+        tx({ id: 'own-out', bookingDate: '2026-11-04', amount: money(-60), creditorName: 'Revolut', remittanceInformation: 'Bonifico a Revolut' }),
+        tx({ id: 'own-in', bookingDate: '2026-11-04', amount: money(60), debtorName: 'Banca Aurora', remittanceInformation: 'Ricarica Revolut' }),
+        tx({ id: 'pocket', bookingDate: '2026-11-03', amount: money(-1), remittanceInformation: 'To EUR' }),
+      ],
+      [],
+    );
+
+    expect(rows.filter((row) => isContoDepositoMove(row)).map((row) => row.id)).toEqual([
+      'to',
+      'from',
+      'investimento',
+      'rata',
+      'regalo',
+      'trunc',
+      'only-day',
+    ]);
+    expect(isContoDepositoMove(rows.find((row) => row.id === 'interest')!)).toBe(false);
+
+    expect(filterTransactions(rows, EMPTY_FILTERS).map((row) => row.id)).toEqual([
+      'interest',
+      'shop',
+      'person',
+      'own-out',
+      'own-in',
+      'pocket',
+    ]);
+    expect(filterTransactions(rows, { ...EMPTY_FILTERS, query: 'conto deposito' }).map((row) => row.id)).toEqual([
+      'interest',
+    ]);
+    expect(filterTransactions(rows, { ...EMPTY_FILTERS, query: 'marco' }).map((row) => row.id)).toEqual(['person']);
+    expect(filterTransactions(rows, { ...EMPTY_FILTERS, direction: 'in' }).map((row) => row.id)).toEqual([
+      'interest',
+      'own-in',
+    ]);
+    expect(filterTransactions(rows, { ...EMPTY_FILTERS, categoryIds: ['transfers'] }).map((row) => row.id)).toEqual([
+      'own-out',
+      'own-in',
+      'pocket',
+    ]);
+
+    const sections = groupByDay(rows, new Date('2026-11-16T12:00:00Z'));
+    expect(sections.map((section) => section.date)).toEqual([
+      '2026-11-08',
+      '2026-11-07',
+      '2026-11-04',
+      '2026-11-03',
+      '2026-11-02',
+    ]);
+    expect(sections.every((section) => section.transactions.length > 0)).toBe(true);
+    expect(sections.find((section) => section.date === '2026-11-08')).toMatchObject({
+      net: -12,
+      transactions: [expect.objectContaining({ id: 'shop' })],
+    });
+    expect(sections.find((section) => section.date === '2026-11-02')?.net).toBe(1.37);
+
+    expect(recentTransactions(rows, 3).map((row) => row.id)).toEqual(['shop', 'person', 'own-out']);
+    expect(rows.map((row) => row.id)).toContain('to');
+
+    const range = { from: '2026-11-01', to: '2026-11-30' };
+    expect(transactionsForCategory(rows, 'transfers', range).map((row) => row.id)).toEqual(['own-out', 'pocket']);
+    expect(transactionsForCategory(rows, 'groceries', range).map((row) => row.id)).toEqual(['shop']);
+    expect(totalSpent(rows, range)).toBe(21);
+    expect(totalIncome(rows, range)).toBe(1.37);
+    expect(spendingByCategory(rows, range).map((row) => row.categoryId)).toEqual(['groceries', 'other']);
+    expect(estimatedDepositBalance(rows)).toBe(24);
+  });
+
+  test('a recategorised deposito giroconto stays out of that category list', () => {
+    const rows = applyCategories(
+      [
+        tx({
+          id: 'manual',
+          bookingDate: '2026-11-08',
+          amount: money(-4),
+          creditorName: 'ESSELUNGA',
+          remittanceInformation: 'To Conto deposito senza vincoli',
+        }),
+      ],
+      [],
+      { manual: 'shopping' },
+    );
+    const range = { from: '2026-11-01', to: '2026-11-30' };
+    expect(rows[0]?.categoryId).toBe('shopping');
+    expect(filterTransactions(rows, EMPTY_FILTERS)).toEqual([]);
+    expect(transactionsForCategory(rows, 'shopping', range)).toEqual([]);
+    expect(merchantsForCategory(rows, 'shopping', range)).toEqual([]);
+    expect(groupByDay(rows, new Date('2026-11-16T12:00:00Z'))).toEqual([]);
+  });
+
+  test('a note that names both directions is not a leg, so it stays listed', () => {
+    const rows = applyCategories(
+      [tx({ id: 'both', remittanceInformation: 'To Conto deposito from Conto deposito' })],
+      [],
+    );
+    expect(isContoDepositoMove(rows[0]!)).toBe(false);
+    expect(filterTransactions(rows, EMPTY_FILTERS).map((row) => row.id)).toEqual(['both']);
   });
 });

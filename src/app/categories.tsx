@@ -15,6 +15,7 @@ import {
   SectionTitle,
 } from '@/components/ui';
 import { ChevronLeft, Plus, X } from '@/components/ui/icons';
+import { isContoDepositoMove } from '@/features/budget/categorize';
 import { CategoryBadge } from '@/features/budget/components';
 import { CategoryEditorSheet } from '@/features/budget/components/category-editor';
 import { useCategorizedTransactions } from '@/features/budget/hooks';
@@ -58,6 +59,7 @@ export default function CategoriesScreen() {
   const counts = useMemo(() => {
     const map = new Map<string, number>();
     for (const tx of transactions ?? []) {
+      if (isContoDepositoMove(tx)) continue;
       const id = tx.categoryId ?? 'other';
       map.set(id, (map.get(id) ?? 0) + 1);
     }
