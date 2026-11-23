@@ -85,3 +85,52 @@ export function weekday(iso: string): number {
   const { year, month, day } = parts(iso);
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
+
+/**
+ * Noon UTC on `day`. Europe/Rome is always ahead of UTC, so `toISODate` of
+ * the result is `day`. Callers use this inside a memo keyed by the day string.
+ */
+export function civilDate(day: string): Date {
+  return new Date(`${day}T12:00:00.000Z`);
+}
+
+const ROME_CLOCK = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Europe/Rome',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+function romePart(date: Date, type: 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second'): number {
+  const value = Number(ROME_CLOCK.formatToParts(date).find((part) => part.type === type)?.value ?? '0');
+  return type === 'hour' && value === 24 ? 0 : value;
+}
+
+function romeWall(date: Date): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  return {
+    year: romePart(date, 'year'),
+    month: romePart(date, 'month'),
+    day: romePart(date, 'day'),
+    hour: romePart(date, 'hour'),
+    minute: romePart(date, 'minute'),
+    second: romePart(date, 'second'),
+  };
+}
+
+/** Milliseconds until just after the next Europe/Rome midnight. At least one second. */
+export function msUntilNextRomeMidnight(now = new Date()): number {
+  const wall = romeWall(now);
+  const offset = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - now.getTime();
+  const next = addDays(toISODate(now), 1);
+  const { year, month, day } = parts(next);
+  let target = Date.UTC(year, month - 1, day) - offset;
+  const atTarget = romeWall(new Date(target));
+  const targetOffset =
+    Date.UTC(atTarget.year, atTarget.month - 1, atTarget.day, atTarget.hour, atTarget.minute, atTarget.second) - target;
+  if (targetOffset !== offset) target = Date.UTC(year, month - 1, day) - targetOffset;
+  return Math.max(1000, target + 20 - now.getTime());
+}

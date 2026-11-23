@@ -1,4 +1,7 @@
+import { memo } from 'react';
+
 import { ListRow } from '@/components/ui';
+import { useTheme } from '@/theme';
 
 import { formatDayLabel } from '../analytics';
 import { displayMerchant } from '../merchant';
@@ -20,7 +23,7 @@ function merchantLabel(tx: Transaction): string {
 }
 
 /** One movement: merchant, category, day, and a signed amount. */
-export function TransactionRow({
+function TransactionRowImpl({
   tx,
   today,
   masked = false,
@@ -31,9 +34,12 @@ export function TransactionRow({
   /** Civil today, `YYYY-MM-DD`, so the row can say Oggi or Ieri. */
   today: string;
   masked?: boolean;
-  onPress?: () => void;
+  /** Stable across rows. The row passes the movement id. */
+  onPress?: (id: string) => void;
   testID?: string;
 }) {
+  // ListRow reads the theme. Subscribing here keeps colours current when memo skips the parent.
+  useTheme();
   const category = useCategory(tx.categoryId);
   const when = formatDayLabel(tx.bookingDate, today);
   const subtitle = tx.status === 'pending' ? `${category.label} · ${when} · In sospeso` : `${category.label} · ${when}`;
@@ -43,11 +49,13 @@ export function TransactionRow({
       title={merchantLabel(tx)}
       subtitle={subtitle}
       accessory={<MoneyText amount={tx.amount.amount} currency={tx.amount.currency} masked={masked} />}
-      onPress={onPress}
+      onPress={onPress ? () => onPress(tx.id) : undefined}
       testID={testID}
     />
   );
 }
+
+export const TransactionRow = memo(TransactionRowImpl);
 
 /** A coming recurring charge. The amount is shown as money leaving the account. */
 export function RecurringPaymentRow({

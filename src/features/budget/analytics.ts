@@ -4,7 +4,7 @@
  */
 
 import { isContoDepositoMove } from './categorize';
-import { addDays, addMonths, dayOfMonth, daysBetween, daysInMonth, endOfMonth, startOfMonth, toISODate, yearMonth } from './dates';
+import { addDays, addMonths, civilDate, dayOfMonth, daysBetween, daysInMonth, endOfMonth, startOfMonth, toISODate, yearMonth } from './dates';
 import { displayMerchant } from './merchant';
 import {
   INCOME_CATEGORY_IDS,
@@ -142,7 +142,7 @@ function spendByDay(txs: readonly Transaction[], ym: string): Map<number, number
   return days;
 }
 
-function running(byDay: Map<number, number>, length: number): number[] {
+function running(byDay: ReadonlyMap<number, number>, length: number): number[] {
   const points: number[] = [];
   let total = 0;
   for (let day = 1; day <= length; day += 1) {
@@ -195,16 +195,7 @@ export type MonthSpendComparison = {
 
 /** This month's spend against last month, aligned on the day of month. */
 export function monthSpendComparison(txs: readonly Transaction[], now: Date): MonthSpendComparison {
-  const series = monthToDateCumulative(txs, now);
-  const point = series.points[series.cutoffDay - 1];
-  const spent = point?.current ?? 0;
-  const sameDay = point?.previous;
-  if (sameDay == null) {
-    return { spent, previous: 0, delta: spent, changePct: null };
-  }
-  const delta = fromCents(toCents(spent) - toCents(sameDay));
-  const changePct = sameDay > 0 ? (delta / sameDay) * 100 : spent === 0 ? 0 : null;
-  return { spent, previous: sameDay, delta, changePct };
+  return comparisonFromCumulative(monthToDateCumulative(txs, now));
 }
 
 export type MonthTrend = {
@@ -383,14 +374,16 @@ export type PeriodComparison = {
   changePct: number | null;
 };
 
+/** The window of the same shape immediately before `current`. Month-to-date stays day-aligned. */
+function priorPeriod(period: BudgetPeriod, current: DateRange): DateRange {
+  if (period === '1M') return { from: startOfMonth(addMonths(current.from, -1)), to: addMonths(current.to, -1) };
+  return previousRange(current);
+}
+
 /** Spend in `period` against the equal window immediately before it. */
 export function periodComparison(txs: readonly Transaction[], period: BudgetPeriod, now: Date): PeriodComparison {
   const current = periodRange(period, now);
-  // Month to date compares with the same days of last month (1–16 Nov vs 1–16 Oct).
-  const prior =
-    period === '1M'
-      ? { from: startOfMonth(addMonths(current.from, -1)), to: addMonths(current.to, -1) }
-      : previousRange(current);
+  const prior = priorPeriod(period, current);
   const spent = totalSpent(txs, current);
   const previous = totalSpent(txs, prior);
   const delta = fromCents(toCents(spent) - toCents(previous));
@@ -436,4 +429,206 @@ export function transactionsForCategory(
       return isSpent(tx);
     })
     .sort((a, b) => b.bookingDate.localeCompare(a.bookingDate) || b.id.localeCompare(a.id));
+}
+
+const SCREEN_PERIODS: readonly BudgetPeriod[] = ['1W', '1M', '3M', '6M', '1Y'];
+const SCREEN_TOP_CATEGORIES = 5;
+const SCREEN_RECENT = 5;
+const SCREEN_TREND_MONTHS = 6;
+
+export type PeriodNumbers = {
+  range: DateRange;
+  comparison: PeriodComparison;
+  breakdown: CategoryBreakdown[];
+};
+
+/** Panoramica and Analisi figures, from one walk of the book. */
+export type BudgetScreenNumbers = {
+  comparison: MonthSpendComparison;
+  cumulative: MonthCumulative;
+  categories: CategoryShare[];
+  recent: Transaction[];
+  trend: MonthTrend[];
+  periods: Record<BudgetPeriod, PeriodNumbers>;
+};
+
+type CentBucket = { cents: number; count: number };
+
+function categoryRows(buckets: ReadonlyMap<CategoryId, CentBucket>): CategorySpend[] {
+  return [...buckets.entries()]
+    .map(([categoryId, bucket]) => ({
+      categoryId,
+      total: fromCents(bucket.cents),
+      count: bucket.count,
+    }))
+    .sort((a, b) => b.total - a.total || a.categoryId.localeCompare(b.categoryId));
+}
+
+function breakdownOf(buckets: ReadonlyMap<CategoryId, CentBucket>): CategoryBreakdown[] {
+  const rows = categoryRows(buckets);
+  const totalCents = rows.reduce((sum, row) => sum + toCents(row.total), 0);
+  return rows.map((row) => ({
+    ...row,
+    share: totalCents > 0 ? (toCents(row.total) / totalCents) * 100 : 0,
+  }));
+}
+
+function considerRecent(best: Transaction[], tx: Transaction, limit: number): void {
+  let index = best.length;
+  for (let i = 0; i < best.length; i += 1) {
+    const current = best[i];
+    if (!current) continue;
+    const byDate = tx.bookingDate.localeCompare(current.bookingDate);
+    const newer = byDate > 0 || (byDate === 0 && tx.id.localeCompare(current.id) > 0);
+    if (newer) {
+      index = i;
+      break;
+    }
+  }
+  if (index >= limit) return;
+  best.splice(index, 0, tx);
+  if (best.length > limit) best.pop();
+}
+
+function cumulativeFromDays(
+  today: string,
+  currentByDay: ReadonlyMap<number, number>,
+  previousByDay: ReadonlyMap<number, number>,
+): MonthCumulative {
+  const currentYm = yearMonth(today);
+  const previousYm = yearMonth(startOfMonth(addDays(startOfMonth(today), -1)));
+  const currentLength = daysInMonth(Number(currentYm.slice(0, 4)), Number(currentYm.slice(5, 7)) - 1);
+  const previousLength = daysInMonth(Number(previousYm.slice(0, 4)), Number(previousYm.slice(5, 7)) - 1);
+  const currentRun = running(currentByDay, currentLength);
+  const previousRun = running(previousByDay, previousLength);
+  const cutoffDay = dayOfMonth(today);
+  const points: CumulativePoint[] = [];
+  for (let day = 1; day <= currentLength; day += 1) {
+    points.push({
+      day,
+      current: day <= cutoffDay ? fromCents(currentRun[day - 1] ?? 0) : null,
+      previous: day <= previousLength ? fromCents(previousRun[day - 1] ?? 0) : null,
+    });
+  }
+  return { month: currentYm, previousMonth: previousYm, cutoffDay, points };
+}
+
+function comparisonFromCumulative(series: MonthCumulative): MonthSpendComparison {
+  const point = series.points[series.cutoffDay - 1];
+  const spent = point?.current ?? 0;
+  const sameDay = point?.previous;
+  if (sameDay == null) return { spent, previous: 0, delta: spent, changePct: null };
+  const delta = fromCents(toCents(spent) - toCents(sameDay));
+  const changePct = sameDay > 0 ? (delta / sameDay) * 100 : spent === 0 ? 0 : null;
+  return { spent, previous: sameDay, delta, changePct };
+}
+
+let screenNumbersCache: { txs: readonly Transaction[]; today: string; value: BudgetScreenNumbers } | undefined;
+
+/**
+ * Spent, the month curve, the category split, the six-month trend, the five
+ * recent rows, and every Analisi period. One walk. Cached on the array and
+ * the civil day, so a second mounted screen does not walk the book again.
+ */
+export function budgetScreenNumbers(txs: readonly Transaction[], today: string): BudgetScreenNumbers {
+  const hit = screenNumbersCache;
+  if (hit && hit.txs === txs && hit.today === today) return hit.value;
+
+  const currentYm = yearMonth(today);
+  const previousYm = yearMonth(startOfMonth(addDays(startOfMonth(today), -1)));
+  const currentByDay = new Map<number, number>();
+  const previousByDay = new Map<number, number>();
+  const windows = SCREEN_PERIODS.map((period) => {
+    const current = periodRange(period, civilDate(today));
+    return {
+      period,
+      current,
+      prior: priorPeriod(period, current),
+      spent: 0,
+      previous: 0,
+      categories: new Map<CategoryId, CentBucket>(),
+    };
+  });
+  const end = yearMonth(today);
+  let cursor = yearMonth(addMonths(`${end}-01`, -(SCREEN_TREND_MONTHS - 1)));
+  const trend = [];
+  for (let i = 0; i < SCREEN_TREND_MONTHS; i += 1) {
+    const from = `${cursor}-01`;
+    trend.push({ month: cursor, from, to: endOfMonth(from), spent: 0, income: 0 });
+    cursor = yearMonth(addMonths(from, 1));
+  }
+  const recent: Transaction[] = [];
+
+  for (const tx of txs) {
+    if (!isContoDepositoMove(tx)) considerRecent(recent, tx, SCREEN_RECENT);
+    if (isSpent(tx)) {
+      const cents = Math.abs(toCents(tx.amount.amount));
+      const ym = yearMonth(tx.bookingDate);
+      if (ym === currentYm) {
+        const day = dayOfMonth(tx.bookingDate);
+        currentByDay.set(day, (currentByDay.get(day) ?? 0) + cents);
+      } else if (ym === previousYm) {
+        const day = dayOfMonth(tx.bookingDate);
+        previousByDay.set(day, (previousByDay.get(day) ?? 0) + cents);
+      }
+      const categoryId = tx.categoryId ?? 'other';
+      for (const window of windows) {
+        if (inRange(tx.bookingDate, window.current)) {
+          window.spent += cents;
+          const bucket = window.categories.get(categoryId) ?? { cents: 0, count: 0 };
+          bucket.cents += cents;
+          bucket.count += 1;
+          window.categories.set(categoryId, bucket);
+        }
+        if (inRange(tx.bookingDate, window.prior)) window.previous += cents;
+      }
+      for (const month of trend) {
+        if (tx.bookingDate >= month.from && tx.bookingDate <= month.to) month.spent += cents;
+      }
+    } else if (isIncome(tx)) {
+      const cents = toCents(tx.amount.amount);
+      for (const month of trend) {
+        if (tx.bookingDate >= month.from && tx.bookingDate <= month.to) month.income += cents;
+      }
+    }
+  }
+
+  const cumulative = cumulativeFromDays(today, currentByDay, previousByDay);
+  const monthWindow = windows.find((window) => window.period === '1M');
+  const monthRows = categoryRows(monthWindow?.categories ?? new Map());
+  const monthSpent = fromCents(monthWindow?.spent ?? 0);
+  const periods = {} as Record<BudgetPeriod, PeriodNumbers>;
+  for (const window of windows) {
+    const spent = fromCents(window.spent);
+    const previous = fromCents(window.previous);
+    const delta = fromCents(toCents(spent) - toCents(previous));
+    periods[window.period] = {
+      range: window.current,
+      comparison: {
+        spent,
+        previous,
+        delta,
+        changePct: previous === 0 ? null : (delta / previous) * 100,
+      },
+      breakdown: breakdownOf(window.categories),
+    };
+  }
+
+  const value: BudgetScreenNumbers = {
+    comparison: comparisonFromCumulative(cumulative),
+    cumulative,
+    categories: monthRows.slice(0, SCREEN_TOP_CATEGORIES).map((row) => ({
+      ...row,
+      share: monthSpent > 0 ? row.total / monthSpent : 0,
+    })),
+    recent,
+    trend: trend.map((month) => ({
+      month: month.month,
+      spent: fromCents(month.spent),
+      income: fromCents(month.income),
+    })),
+    periods,
+  };
+  screenNumbersCache = { txs, today, value };
+  return value;
 }

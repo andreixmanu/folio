@@ -20,15 +20,12 @@ import {
 } from '@/components/ui';
 import { ChevronRight } from '@/components/ui/icons';
 import {
-  categoryBreakdown,
-  monthlyTrend,
-  periodComparison,
-  periodRange,
+  budgetScreenNumbers,
   type BudgetPeriod,
   type CategoryBreakdown,
 } from '@/features/budget/analytics';
 import { CategoryBadge, MoneyText } from '@/features/budget/components';
-import { useCategorizedTransactions, useRefreshBudget } from '@/features/budget/hooks';
+import { useCategorizedTransactions, useCivilToday, useRefreshBudget } from '@/features/budget/hooks';
 import { isCategoryId } from '@/features/budget/model';
 import { useCategory } from '@/features/budget/use-categories';
 import { formatPercent } from '@/lib/format';
@@ -128,7 +125,7 @@ export default function AnalyticsScreen() {
   const [period, setPeriod] = useState<BudgetPeriod>('1M');
   const redirected = useRef<string | null>(null);
   const query = useCategorizedTransactions();
-  const now = new Date();
+  const today = useCivilToday();
 
   useEffect(() => {
     if (!categoryParam || !isCategoryId(categoryParam)) return;
@@ -138,10 +135,11 @@ export default function AnalyticsScreen() {
   }, [categoryParam, period]);
 
   const transactions = query.data;
-  const range = periodRange(period, now);
-  const comparison = transactions ? periodComparison(transactions, period, now) : null;
-  const breakdown = transactions ? categoryBreakdown(transactions, range) : [];
-  const trend = transactions ? monthlyTrend(transactions, 6, now) : [];
+  const numbers = transactions ? budgetScreenNumbers(transactions, today) : null;
+  const selected = numbers?.periods[period];
+  const comparison = selected?.comparison ?? null;
+  const breakdown = selected?.breakdown ?? [];
+  const trend = numbers?.trend ?? [];
   const bankRefresh = useRefreshBudget();
   const refreshing = bankRefresh.refreshing || query.isRefetching;
   const retry = () => {

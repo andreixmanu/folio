@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useCallback, useMemo } from 'react';
 import { View } from 'react-native';
 
 import { SpendCompareChart } from '@/components/charts/spend-compare-chart';
@@ -16,23 +17,16 @@ import {
   Skeleton,
 } from '@/components/ui';
 import { sumEurBalances, withEstimatedDeposit } from '@/features/budget/account-labels';
-import {
-  monthSpendComparison,
-  monthToDateCumulative,
-  recentTransactions,
-  topCategoryShares,
-} from '@/features/budget/analytics';
+import { budgetScreenNumbers } from '@/features/budget/analytics';
 import { estimatedDepositBalance } from '@/features/budget/categorize';
 import { BudgetHero, CategorySpendRow, RecurringPaymentRow, TransactionRow } from '@/features/budget/components';
-import { toISODate } from '@/features/budget/dates';
-import { useAccounts, useCategorizedTransactions, useRecurring, useRefreshBudget } from '@/features/budget/hooks';
+import { civilDate } from '@/features/budget/dates';
+import { useAccounts, useCategorizedTransactions, useCivilToday, useRecurring, useRefreshBudget } from '@/features/budget/hooks';
 import { upcomingPayments } from '@/features/budget/recurring';
 import { formatMoney } from '@/lib/format';
 import { useBalancesHidden } from '@/store/ui-store';
 import { useTheme } from '@/theme';
 
-const TOP_CATEGORIES = 5;
-const RECENT_LIMIT = 5;
 const UPCOMING_DAYS = 14;
 
 function LoadingState() {
@@ -82,23 +76,29 @@ export default function OverviewScreen() {
   const masked = useBalancesHidden();
   const accountsQuery = useAccounts();
   const transactionsQuery = useCategorizedTransactions();
-  const now = new Date();
-  const recurringQuery = useRecurring(now);
-  const today = toISODate(now);
+  const today = useCivilToday();
+  const openTransaction = useCallback((id: string) => {
+    router.push(`/transaction/${id}`);
+  }, []);
 
   const accounts = accountsQuery.data;
   const transactions = transactionsQuery.data;
+  const recurring = useRecurring(transactions, today);
+  const numbers = transactions ? budgetScreenNumbers(transactions, today) : null;
   // The deposit account is not in the bank feed. Until its moves are loaded the
   // card is omitted; once they are, Saldo totale includes the estimate.
   const shownAccounts = accounts
     ? withEstimatedDeposit(accounts, transactions ? estimatedDepositBalance(transactions) : 0)
     : [];
   const total = sumEurBalances(shownAccounts);
-  const comparison = transactions ? monthSpendComparison(transactions, now) : null;
-  const cumulative = transactions ? monthToDateCumulative(transactions, now) : null;
-  const categories = transactions ? topCategoryShares(transactions, now, TOP_CATEGORIES) : [];
-  const recent = transactions ? recentTransactions(transactions, RECENT_LIMIT) : [];
-  const upcoming = recurringQuery.data ? upcomingPayments(recurringQuery.data, now, UPCOMING_DAYS) : [];
+  const comparison = numbers?.comparison ?? null;
+  const cumulative = numbers?.cumulative ?? null;
+  const categories = numbers?.categories ?? [];
+  const recent = numbers?.recent ?? [];
+  const upcoming = useMemo(
+    () => (recurring ? upcomingPayments(recurring, civilDate(today), UPCOMING_DAYS) : []),
+    [recurring, today],
+  );
 
   const bankRefresh = useRefreshBudget();
   const refreshing = bankRefresh.refreshing || accountsQuery.isRefetching || transactionsQuery.isRefetching;
@@ -255,7 +255,7 @@ export default function OverviewScreen() {
                         tx={tx}
                         today={today}
                         masked={masked}
-                        onPress={() => router.push(`/transaction/${tx.id}`)}
+                        onPress={openTransaction}
                         testID={`budget-tx-${tx.id}`}
                       />
                     </View>

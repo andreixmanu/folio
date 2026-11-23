@@ -28,8 +28,6 @@ export type CategorizeOptions = {
   userRules: readonly Rule[];
   /** Replaces the default keyword list when provided. */
   builtinRules?: readonly BuiltinRule[];
-  /** Accepted so callers can pass a clock; matching itself does not use it. */
-  now?: Date;
   /** Normalised holder and institution keys from the linked accounts. */
   ownMerchantKeys?: ReadonlySet<string>;
 };

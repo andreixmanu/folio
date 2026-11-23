@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, SectionList, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,8 +17,8 @@ import { Search, SlidersHorizontal, X } from '@/components/ui/icons';
 import { groupByDay } from '@/features/budget/analytics';
 import { CategoryPickerSheet } from '@/features/budget/components/category-picker-sheet';
 import { MoneyText, TransactionRow } from '@/features/budget/components';
-import { toISODate } from '@/features/budget/dates';
-import { useAccounts, useCategorizedTransactions, useRefreshBudget } from '@/features/budget/hooks';
+import { civilDate } from '@/features/budget/dates';
+import { useAccounts, useCategorizedTransactions, useCivilToday, useRefreshBudget } from '@/features/budget/hooks';
 import { type Transaction } from '@/features/budget/model';
 import {
   EMPTY_FILTERS,
@@ -98,8 +98,10 @@ export default function TransactionsScreen() {
   const masked = useBalancesHidden();
   const accountsQuery = useAccounts();
   const transactionsQuery = useCategorizedTransactions();
-  const [now] = useState(() => new Date());
-  const today = toISODate(now);
+  const today = useCivilToday();
+  const openTransaction = useCallback((id: string) => {
+    router.push(`/transaction/${id}`);
+  }, []);
   const [filters, setFilters] = useState<TxFilters>(EMPTY_FILTERS);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -110,13 +112,13 @@ export default function TransactionsScreen() {
   );
   const sections = useMemo<MovementSection[]>(
     () =>
-      groupByDay(filtered, now).map((section) => ({
+      groupByDay(filtered, civilDate(today)).map((section) => ({
         date: section.date,
         label: section.label,
         net: section.net,
         data: section.transactions,
       })),
-    [filtered, now],
+    [filtered, today],
   );
 
   const accounts = accountsQuery.data ?? [];
@@ -161,7 +163,6 @@ export default function TransactionsScreen() {
         keyboardShouldPersistTaps="handled"
         initialNumToRender={LIST_BATCH}
         maxToRenderPerBatch={LIST_BATCH}
-        updateCellsBatchingPeriod={0}
         windowSize={11}
         extraData={masked}
         contentContainerStyle={{
@@ -302,7 +303,7 @@ export default function TransactionsScreen() {
               tx={item}
               today={today}
               masked={masked}
-              onPress={() => router.push(`/transaction/${item.id}`)}
+              onPress={openTransaction}
               testID={`tx-${item.id}`}
             />
           </View>

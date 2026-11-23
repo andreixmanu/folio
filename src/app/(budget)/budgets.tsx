@@ -27,8 +27,8 @@ import {
 import { CategoryBadge, MoneyText } from '@/features/budget/components';
 import { BudgetLimitSheet } from '@/features/budget/components/budget-limit-sheet';
 import { SubscriptionSheet } from '@/features/budget/components/subscription-sheet';
-import { toISODate } from '@/features/budget/dates';
-import { useBudgetProgress, useRecurring, useRefreshBudget } from '@/features/budget/hooks';
+import { civilDate } from '@/features/budget/dates';
+import { useBudgetProgress, useCategorizedTransactions, useCivilToday, useRecurring, useRefreshBudget } from '@/features/budget/hooks';
 import { displayMerchant } from '@/features/budget/merchant';
 import { type CategoryId, type ManualSubscription, type SubscriptionOverride } from '@/features/budget/model';
 import { useAllCategories, useCategory } from '@/features/budget/use-categories';
@@ -276,8 +276,10 @@ export default function BudgetsScreen() {
   const setSubscriptionOverride = useBudgetStore((state) => state.setSubscriptionOverride);
   const dismissSubscription = useBudgetStore((state) => state.dismissSubscription);
   const restoreSubscription = useBudgetStore((state) => state.restoreSubscription);
-  const progressQuery = useBudgetProgress();
-  const recurringQuery = useRecurring();
+  const transactionsQuery = useCategorizedTransactions();
+  const today = useCivilToday();
+  const progress = useBudgetProgress(transactionsQuery.data, today);
+  const recurring = useRecurring(transactionsQuery.data, today);
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<CategoryId | null>(null);
   const [subscriptionEditor, setSubscriptionEditor] = useState<SubscriptionEditor | null>(null);
@@ -285,9 +287,8 @@ export default function BudgetsScreen() {
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
 
-  const today = toISODate(new Date());
   const bankRefresh = useRefreshBudget();
-  const refreshing = bankRefresh.refreshing || progressQuery.isRefetching || recurringQuery.isRefetching;
+  const refreshing = bankRefresh.refreshing || transactionsQuery.isRefetching;
   const retry = () => {
     void bankRefresh.refresh();
   };
@@ -324,7 +325,7 @@ export default function BudgetsScreen() {
     } else if (subscriptionEditor.mode === 'manual') {
       updateSubscription(subscriptionEditor.id, draft);
     } else {
-      const payment = recurringQuery.data?.find((item) => item.merchantKey === subscriptionEditor.merchantKey);
+      const payment = recurring?.find((item) => item.merchantKey === subscriptionEditor.merchantKey);
       const base = payment?.base ?? (payment
         ? {
             displayName: payment.displayName,
@@ -356,7 +357,7 @@ export default function BudgetsScreen() {
   const editingBudget = budgets.find((budget) => budget.categoryId === editingId);
 
   let body: ReactNode;
-  if (progressQuery.isError && !progressQuery.data) {
+  if (transactionsQuery.isError && !progress) {
     body = (
       <ErrorState
         title="Budget non disponibili"
@@ -365,11 +366,11 @@ export default function BudgetsScreen() {
         testID="budget-error"
       />
     );
-  } else if (!progressQuery.data || !recurringQuery.data) {
+  } else if (!progress || !recurring) {
     body = <LoadingState />;
   } else {
-    const rows = sortByRatio(progressQuery.data);
-    const summary = budgetSummary(rows, new Date());
+    const rows = sortByRatio(progress);
+    const summary = budgetSummary(rows, civilDate(today));
     let totalRatio = 0;
     if (summary.limit <= 0) totalRatio = summary.spent > 0 ? 1 : 0;
     else totalRatio = summary.spent / summary.limit;
@@ -377,8 +378,7 @@ export default function BudgetsScreen() {
     if (summary.spent > summary.limit) totalState = 'over';
     else if (totalRatio >= 0.8) totalState = 'warning';
     const totalTone = budgetTone(totalState);
-    const monthly = recurringMonthlyTotal(recurringQuery.data);
-    const recurring = recurringQuery.data;
+    const monthly = recurringMonthlyTotal(recurring);
 
     body = (
       <>
@@ -620,7 +620,7 @@ export default function BudgetsScreen() {
           title={subscriptionEditor.mode === 'create' ? 'Nuovo abbonamento' : 'Modifica abbonamento'}
           initial={subscriptionInitial(
             subscriptionEditor,
-            recurringQuery.data ?? [],
+            recurring ?? [],
             manualSubscriptions,
             subscriptionOverrides,
           )}

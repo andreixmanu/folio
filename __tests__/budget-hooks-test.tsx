@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 
-import { useAccounts, useBudgetProgress, useCategorizedTransactions, useRecurring } from '@/features/budget/hooks';
+import { categorizedTransactions, useAccounts, useBudgetProgress, useCategorizedTransactions, useRecurring } from '@/features/budget/hooks';
 import { DEFAULT_BUDGETS } from '@/features/budget/model';
 import { blankSubscriptionState, useBudgetStore } from '@/features/budget/store';
 
@@ -115,20 +115,47 @@ describe('budget hooks', () => {
   });
 
   test('reports recurring series and the current-month budget states', async () => {
-    const recurring = await renderHook(() => useRecurring(NOW), { wrapper: Wrapper });
-    await waitFor(() => expect(recurring.result.current.data).toBeDefined());
-    expect(recurring.result.current.data?.find((series) => series.merchantKey === 'netflix')).toMatchObject({
+    const view = await renderHook(
+      () => {
+        const query = useCategorizedTransactions();
+        return {
+          recurring: useRecurring(query.data, '2026-11-16'),
+          progress: useBudgetProgress(query.data, '2026-11-16'),
+        };
+      },
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(view.result.current.recurring).toBeDefined());
+    expect(view.result.current.recurring?.find((series) => series.merchantKey === 'netflix')).toMatchObject({
       cadence: 'monthly',
       nextDate: '2026-11-19',
       isSubscription: true,
       averageAmount: 13.99,
     });
-    expect(recurring.result.current.data?.some((series) => series.categoryId === 'groceries')).toBe(false);
-
-    const progress = await renderHook(() => useBudgetProgress(NOW), { wrapper: Wrapper });
-    await waitFor(() => expect(progress.result.current.data).toBeDefined());
-    const byId = Object.fromEntries((progress.result.current.data ?? []).map((row) => [row.categoryId, row]));
+    expect(view.result.current.recurring?.some((series) => series.categoryId === 'groceries')).toBe(false);
+    await waitFor(() => expect(view.result.current.progress).toBeDefined());
+    const byId = Object.fromEntries((view.result.current.progress ?? []).map((row) => [row.categoryId, row]));
     expect(byId.subscriptions?.state).toBe('ok');
     expect(byId.shopping?.state).toBe('over');
+  });
+
+  test('shares one categorised array across screens', async () => {
+    const first = await renderHook(() => useCategorizedTransactions(), { wrapper: Wrapper });
+    const second = await renderHook(() => useCategorizedTransactions(), { wrapper: Wrapper });
+    await waitFor(() => {
+      expect(first.result.current.data).toBeDefined();
+      expect(second.result.current.data).toBe(first.result.current.data);
+    });
+
+    first.unmount();
+    second.unmount();
+
+    const raw = first.result.current.data ?? [];
+    const overrides = {};
+    const again = categorizedTransactions(raw, [], overrides, undefined);
+    const rules = [{ id: 'rule-1', merchantKey: 'netflix', categoryId: 'health' as const, createdAt: '2026-11-01T00:00:00.000Z' }];
+    const changed = categorizedTransactions(raw, rules, overrides, undefined);
+    expect(changed).not.toBe(again);
+    expect(categorizedTransactions(raw, rules, overrides, undefined)).toBe(changed);
   });
 });

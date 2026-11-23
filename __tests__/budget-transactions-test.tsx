@@ -6,6 +6,7 @@ import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import OverviewScreen from '@/app/(budget)/overview';
 import TransactionsScreen from '@/app/(budget)/transactions';
 import { groupByDay, recentTransactions } from '@/features/budget/analytics';
+import { TransactionRow } from '@/features/budget/components/transaction-row';
 import { applyCategories } from '@/features/budget/categorize';
 import { FloatingTabBar } from '@/components/navigation/floating-tab-bar';
 import { createMockBudgetData } from '@/features/budget/mock-data';
@@ -143,6 +144,10 @@ beforeEach(async () => {
   jest.mocked(router.back).mockClear();
   jest.mocked(router.canGoBack).mockReset();
   jest.mocked(router.canGoBack).mockReturnValue(false);
+});
+
+test('the movement row is memoized on its props', () => {
+  expect((TransactionRow as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
 });
 
 describe('filterTransactions', () => {

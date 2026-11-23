@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useCallback } from 'react';
 import { View } from 'react-native';
 
 import {
@@ -20,8 +20,8 @@ import {
   type BudgetPeriod,
 } from '@/features/budget/analytics';
 import { CategoryBadge, MoneyText, TransactionRow } from '@/features/budget/components';
-import { toISODate } from '@/features/budget/dates';
-import { useCategorizedTransactions, useRefreshBudget } from '@/features/budget/hooks';
+import { civilDate } from '@/features/budget/dates';
+import { useCategorizedTransactions, useCivilToday, useRefreshBudget } from '@/features/budget/hooks';
 import { isCategoryId, sumAmounts, type CategoryId } from '@/features/budget/model';
 import { useCategoryResolver } from '@/features/budget/use-categories';
 import { useBalancesHidden } from '@/store/ui-store';
@@ -83,8 +83,10 @@ export default function CategoryDetailScreen() {
   const resolveCategory = useCategoryResolver();
   const query = useCategorizedTransactions();
   const bankRefresh = useRefreshBudget();
-  const [now] = useState(() => new Date());
-  const today = toISODate(now);
+  const today = useCivilToday();
+  const openTransaction = useCallback((id: string) => {
+    router.push(`/transaction/${id}`);
+  }, []);
 
   const transactions = query.data;
   const retry = () => {
@@ -111,7 +113,7 @@ export default function CategoryDetailScreen() {
     );
   } else {
     const category = resolveCategory(categoryId);
-    const range = periodRange(period, now);
+    const range = periodRange(period, civilDate(today));
     const movements = transactionsForCategory(transactions, categoryId, range);
     const merchants = merchantsForCategory(transactions, categoryId, range);
     const total = sumAmounts(movements.map((tx) => Math.abs(tx.amount.amount)));
@@ -185,7 +187,7 @@ export default function CategoryDetailScreen() {
                   tx={tx}
                   today={today}
                   masked={masked}
-                  onPress={() => router.push(`/transaction/${tx.id}`)}
+                  onPress={openTransaction}
                   testID={`category-tx-${tx.id}`}
                 />
               </View>

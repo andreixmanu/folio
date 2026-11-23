@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { budgetProgress } from './analytics';
 import { applyCategories } from './categorize';
 import { budgetSource } from './data-source';
+import { civilDate, msUntilNextRomeMidnight, toISODate } from './dates';
 import { budgetKeys } from './keys';
+import type { Account, CategoryId, Rule, Transaction } from './model';
 import { detectRecurring } from './recurring';
 import { useBudgetStore } from './store';
 import { mergeSubscriptions } from './subscriptions';
@@ -17,6 +19,35 @@ export function useAccounts() {
     queryFn: () => budgetSource.getAccounts(),
     staleTime: STALE_MS,
   });
+}
+
+type CategoryCache = {
+  raw: readonly Transaction[];
+  rules: readonly Rule[];
+  overrides: Readonly<Record<string, CategoryId>>;
+  accounts: readonly Account[] | undefined;
+  data: Transaction[];
+};
+
+let categoryCache: CategoryCache | undefined;
+
+/**
+ * One categorised book for every screen. The cache key is the input
+ * references, so a second mounted screen does not categorise again.
+ */
+export function categorizedTransactions(
+  raw: readonly Transaction[],
+  rules: readonly Rule[],
+  overrides: Readonly<Record<string, CategoryId>>,
+  accounts: readonly Account[] | undefined,
+): Transaction[] {
+  const hit = categoryCache;
+  if (hit && hit.raw === raw && hit.rules === rules && hit.overrides === overrides && hit.accounts === accounts) {
+    return hit.data;
+  }
+  const data = applyCategories(raw, rules, overrides, { accounts });
+  categoryCache = { raw, rules, overrides, accounts, data };
+  return data;
 }
 
 /**
@@ -34,11 +65,27 @@ export function useCategorizedTransactions() {
     staleTime: STALE_MS,
   });
   const accounts = accountsQuery.data;
-  const data = useMemo(
-    () => (query.data ? applyCategories(query.data, userRules, overrides, { accounts }) : undefined),
-    [query.data, userRules, overrides, accounts],
-  );
+  const data = query.data ? categorizedTransactions(query.data, userRules, overrides, accounts) : undefined;
   return { ...query, data };
+}
+
+/** Civil today in Europe/Rome. The string is stable until midnight, then it rolls. */
+export function useCivilToday(): string {
+  const [today, setToday] = useState(() => toISODate(new Date()));
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      const now = new Date();
+      const next = toISODate(now);
+      setToday((current) => (current === next ? current : next));
+      timer = setTimeout(arm, msUntilNextRomeMidnight(now));
+    };
+    timer = setTimeout(arm, msUntilNextRomeMidnight(new Date()));
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+  return today;
 }
 
 /**
@@ -77,30 +124,21 @@ export function useRefreshBudget() {
 }
 
 /** Detected series plus manual subscriptions, with overrides applied and dismissed rows removed. */
-export function useRecurring(now?: Date) {
-  const query = useCategorizedTransactions();
+export function useRecurring(transactions: readonly Transaction[] | undefined, today: string) {
   const manual = useBudgetStore((state) => state.manualSubscriptions);
   const overrides = useBudgetStore((state) => state.subscriptionOverrides);
   const dismissed = useBudgetStore((state) => state.dismissedSubscriptions);
-  const data = useMemo(() => {
-    if (!query.data) return undefined;
-    const when = now ?? new Date();
-    return mergeSubscriptions(
-      detectRecurring(query.data, when),
-      { manual, overrides, dismissed },
-      when,
-      query.data,
-    );
-  }, [query.data, manual, overrides, dismissed, now]);
-  return { ...query, data };
+  return useMemo(() => {
+    if (!transactions) return undefined;
+    const when = civilDate(today);
+    return mergeSubscriptions(detectRecurring(transactions, when), { manual, overrides, dismissed }, when, transactions);
+  }, [transactions, manual, overrides, dismissed, today]);
 }
 
-export function useBudgetProgress(now?: Date) {
-  const query = useCategorizedTransactions();
+export function useBudgetProgress(transactions: readonly Transaction[] | undefined, today: string) {
   const budgets = useBudgetStore((state) => state.budgets);
-  const data = useMemo(
-    () => (query.data ? budgetProgress(budgets, query.data, now ?? new Date()) : undefined),
-    [query.data, budgets, now],
+  return useMemo(
+    () => (transactions ? budgetProgress(budgets, transactions, civilDate(today)) : undefined),
+    [transactions, budgets, today],
   );
-  return { ...query, data };
 }
