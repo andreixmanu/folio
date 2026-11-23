@@ -25,12 +25,16 @@ type UiState = {
 
 const STORAGE_KEY = 'folio-ui';
 
+function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'dark' || value === 'light' || value === 'system';
+}
+
 function markBalancesHydrated(): void {
   if (useUiStore.getState().balancesHydrated) return;
   useUiStore.setState({ balancesHydrated: true });
 }
 
-/** Local UI state. Only the privacy toggle is persisted. */
+/** Local UI state. The privacy toggle and theme mode are persisted. */
 export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
@@ -50,11 +54,14 @@ export const useUiStore = create<UiState>()(
     {
       name: STORAGE_KEY,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({ hideBalances: state.hideBalances }),
+      partialize: (state) => ({ hideBalances: state.hideBalances, themeMode: state.themeMode }),
+      // Same update as balancesHydrated. The root splash stays up until that flag
+      // flips, so the first paint uses the saved theme and not the dark default.
       merge: (persisted, current) => {
-        const stored = persisted as { hideBalances?: unknown } | null | undefined;
+        const stored = persisted as { hideBalances?: unknown; themeMode?: unknown } | null | undefined;
         const hideBalances = typeof stored?.hideBalances === 'boolean' ? stored.hideBalances : current.hideBalances;
-        return { ...current, hideBalances, balancesHydrated: true };
+        const themeMode = isThemeMode(stored?.themeMode) ? stored.themeMode : current.themeMode;
+        return { ...current, hideBalances, themeMode, balancesHydrated: true };
       },
       onRehydrateStorage: () => () => {
         markBalancesHydrated();

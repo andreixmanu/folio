@@ -149,8 +149,9 @@ export default function RootLayout() {
   }, [queryClient]);
 
   // Local reads only, in parallel: categories (a tap must not clobber them),
-  // the last mode, the privacy flag, fonts, and the portfolio cache.
-  // Network refresh happens after the splash, behind the cached numbers.
+  // the last mode, the privacy flag, the saved theme, fonts, and the portfolio cache.
+  // The splash stays up until the UI store rehydrates, so the first paint
+  // already has the saved theme. Network refresh happens after that.
   const ready =
     (fontsLoaded || fontError !== null) &&
     budgetHydrated &&
