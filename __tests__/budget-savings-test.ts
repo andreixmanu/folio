@@ -1,6 +1,9 @@
 import {
+  budgetScreenNumbers,
+  categoryBreakdown,
   groupByDay,
   merchantsForCategory,
+  monthSpendComparison,
   monthlyTrend,
   recentTransactions,
   spendingByCategory,
@@ -14,6 +17,7 @@ import {
   estimatedDepositBalance,
   isContoDepositoMove,
   isInterestCredit,
+  isRevolutOwnCurrencyMove,
   isSavingsMove,
 } from '@/features/budget/categorize';
 import { money, type Transaction } from '@/features/budget/model';
@@ -285,5 +289,173 @@ describe('Revolut deposit account (conto deposito)', () => {
     );
     expect(isContoDepositoMove(rows[0]!)).toBe(false);
     expect(filterTransactions(rows, EMPTY_FILTERS).map((row) => row.id)).toEqual(['both']);
+  });
+});
+
+describe('Revolut To EUR and exchange legs', () => {
+  const NOW = new Date('2026-11-16T12:00:00Z');
+
+  test('the note must start with the pocket or FX phrase', () => {
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'To EUR' }))).toBe(true);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'to eur mb:pocket_42' }))).toBe(true);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'EXCHANGED TO xau leftover' }))).toBe(true);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'To Europe' }))).toBe(false);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'To Eurospin' }))).toBe(false);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'Payment to EUR' }))).toBe(false);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'Note exchanged to EUR' }))).toBe(false);
+    expect(isRevolutOwnCurrencyMove(tx({ remittanceInformation: 'Exchanged tomorrow' }))).toBe(false);
+  });
+
+  test('own-money legs stay in the list and out of every total', () => {
+    const rows = applyCategories(
+      [
+        tx({
+          id: 'pocket-out',
+          bookingDate: '2026-11-04',
+          amount: money(-300),
+          creditorName: 'Holder',
+          remittanceInformation: 'To EUR Mb:6f1c0a2e-1111-4222-8333-abcdefabcdef',
+          bankTransactionCode: 'TRANSFER',
+        }),
+        tx({
+          id: 'pocket-in',
+          bookingDate: '2026-11-05',
+          amount: money(80),
+          debtorName: 'Holder',
+          remittanceInformation: 'To EUR',
+          bankTransactionCode: 'TRANSFER',
+        }),
+        tx({
+          id: 'fx-eur',
+          bookingDate: '2026-11-06',
+          amount: money(40),
+          remittanceInformation: 'Exchanged to EUR',
+          bankTransactionCode: 'EXCHANGE',
+        }),
+        tx({
+          id: 'fx-xau',
+          bookingDate: '2026-11-07',
+          amount: money(-15),
+          remittanceInformation: 'Exchanged to XAU',
+          bankTransactionCode: 'EXCHANGE',
+        }),
+        tx({
+          id: 'fx-odd',
+          bookingDate: '2026-11-08',
+          amount: money(-2.5),
+          remittanceInformation: 'to eur mb:pocket_42',
+          bankTransactionCode: 'TRANSFER',
+        }),
+        tx({
+          id: 'fx-oct',
+          bookingDate: '2026-10-10',
+          amount: money(-500),
+          remittanceInformation: 'EXCHANGED TO xau leftover',
+          bankTransactionCode: 'TRANSFER',
+        }),
+        tx({
+          id: 'shop',
+          bookingDate: '2026-11-08',
+          amount: money(-12),
+          creditorName: 'ESSELUNGA',
+          bankTransactionCode: 'CARD_PAYMENT',
+        }),
+        tx({
+          id: 'europe',
+          bookingDate: '2026-11-09',
+          amount: money(-20),
+          creditorName: 'Ryanair',
+          remittanceInformation: 'To Europe',
+          bankTransactionCode: 'CARD_PAYMENT',
+        }),
+        tx({
+          id: 'eurospin',
+          bookingDate: '2026-11-09',
+          amount: money(-9),
+          creditorName: 'EUROSPIN',
+          remittanceInformation: 'To Eurospin',
+          bankTransactionCode: 'CARD_PAYMENT',
+        }),
+        tx({
+          id: 'pay-eur',
+          bookingDate: '2026-11-10',
+          amount: money(-7),
+          creditorName: 'Marco B.',
+          remittanceInformation: 'Payment to EUR',
+          bankTransactionCode: 'TRANSFER',
+        }),
+        tx({
+          id: 'mid',
+          bookingDate: '2026-11-11',
+          amount: money(-4),
+          remittanceInformation: 'Note exchanged to EUR',
+          bankTransactionCode: 'TRANSFER',
+        }),
+        tx({
+          id: 'salary',
+          bookingDate: '2026-11-01',
+          amount: money(1000),
+          debtorName: 'ACME',
+          remittanceInformation: 'Stipendio',
+          bankTransactionCode: 'TRANSFER',
+        }),
+      ],
+      [],
+    );
+
+    for (const id of ['pocket-out', 'pocket-in', 'fx-eur', 'fx-xau', 'fx-odd', 'fx-oct']) {
+      const row = rows.find((item) => item.id === id);
+      expect(row?.categoryId).toBe('transfers');
+      expect(isContoDepositoMove(row!)).toBe(false);
+    }
+    expect(rows.find((row) => row.id === 'europe')?.categoryId).toBe('travel');
+    expect(rows.find((row) => row.id === 'eurospin')?.categoryId).toBe('groceries');
+    expect(rows.find((row) => row.id === 'pay-eur')?.categoryId).toBe('other');
+    expect(rows.find((row) => row.id === 'mid')?.categoryId).toBe('other');
+    expect(rows.find((row) => row.id === 'salary')?.categoryId).toBe('income');
+
+    const visible = filterTransactions(rows, EMPTY_FILTERS).map((row) => row.id);
+    for (const id of ['pocket-out', 'pocket-in', 'fx-eur', 'fx-xau', 'fx-odd']) {
+      expect(visible).toContain(id);
+    }
+    const sections = groupByDay(rows, NOW);
+    expect(sections.find((section) => section.date === '2026-11-04')?.transactions.map((row) => row.id)).toEqual([
+      'pocket-out',
+    ]);
+    expect(sections.find((section) => section.date === '2026-11-05')?.transactions.map((row) => row.id)).toEqual([
+      'pocket-in',
+    ]);
+
+    const range = { from: '2026-11-01', to: '2026-11-30' };
+    expect(totalSpent(rows, range)).toBe(52);
+    expect(totalIncome(rows, range)).toBe(1000);
+    expect(spendingByCategory(rows, range).map((row) => [row.categoryId, row.total])).toEqual([
+      ['groceries', 21],
+      ['travel', 20],
+      ['other', 11],
+    ]);
+    expect(categoryBreakdown(rows, range).map((row) => row.categoryId)).toEqual(['groceries', 'travel', 'other']);
+    expect(monthSpendComparison(rows, NOW)).toMatchObject({ spent: 52, previous: 0, delta: 52 });
+    expect(monthlyTrend(rows, 2, NOW)).toEqual([
+      { month: '2026-10', spent: 0, income: 0 },
+      { month: '2026-11', spent: 52, income: 1000 },
+    ]);
+    const numbers = budgetScreenNumbers(rows, '2026-11-16');
+    expect(numbers.comparison.spent).toBe(52);
+    expect(numbers.comparison.previous).toBe(0);
+    expect(numbers.trend.find((point) => point.month === '2026-10')).toMatchObject({ spent: 0, income: 0 });
+    expect(numbers.trend.find((point) => point.month === '2026-11')).toMatchObject({ spent: 52, income: 1000 });
+    expect(numbers.periods['1M'].breakdown.map((row) => row.categoryId)).toEqual(['groceries', 'travel', 'other']);
+    expect(numbers.categories.map((row) => row.categoryId)).not.toContain('transfers');
+  });
+
+  test('a manual choice still wins over a To EUR leg', () => {
+    const [result] = applyCategories(
+      [tx({ id: 'manual', remittanceInformation: 'To EUR Mb:abc', creditorName: 'Holder' })],
+      [],
+      { manual: 'shopping' },
+    );
+    expect(result?.categoryId).toBe('shopping');
+    expect(result?.categorySource).toBe('user');
   });
 });

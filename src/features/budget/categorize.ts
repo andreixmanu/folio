@@ -309,6 +309,18 @@ const INTEREST_PHRASES: readonly string[] = ['interessi', 'interesse', 'interest
  */
 const POCKET_MOVE_RE = /^(?:to|from)\s+[a-z]{3}(?:\s+mb:[0-9a-f-]+)?$/i;
 
+/**
+ * Own-money legs on the Revolut account. The note starts with "to eur"
+ * (`To EUR`, `To EUR Mb:…`) or "exchanged to " (`Exchanged to EUR` / `XAU`).
+ * A letter after "eur" stays a payment ("To Europe", "To Eurospin").
+ */
+const REVOLUT_OWN_CURRENCY_RE = /^(?:to eur(?![a-z])|exchanged to )/i;
+
+export function isRevolutOwnCurrencyMove(tx: Pick<Transaction, 'remittanceInformation'>): boolean {
+  const text = tx.remittanceInformation?.trim() ?? '';
+  return REVOLUT_OWN_CURRENCY_RE.test(text);
+}
+
 function isCardCode(code: string | undefined): boolean {
   const normalized = code?.trim().toUpperCase() ?? '';
   return normalized.startsWith('CARD') || normalized === 'ATM';
@@ -444,7 +456,8 @@ export function categorize(tx: Transaction, options: CategorizeOptions): Categor
   } else {
     // Interest from the deposit account is income; the principal moving in and out is not.
     if (isInterestCredit(tx)) return { categoryId: 'interest', source: 'builtin' };
-    if (isSavingsMove(tx)) return { categoryId: 'transfers', source: 'builtin' };
+    // "To EUR …" / "Exchanged to …" are own money even with a name or a non-uuid Mb id.
+    if (isRevolutOwnCurrencyMove(tx) || isSavingsMove(tx)) return { categoryId: 'transfers', source: 'builtin' };
     // TOPUP / EXCHANGE are Revolut funding and FX, not payments to other people.
     // A plain TRANSFER code is left alone: most of those are payments to someone else.
     if (isFundingCode(tx.bankTransactionCode) || isOwnTransfer(merchantKey, haystack, options.ownMerchantKeys)) {
