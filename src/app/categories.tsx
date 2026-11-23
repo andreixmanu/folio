@@ -93,6 +93,7 @@ export default function CategoriesScreen() {
           const txCount = counts.get(category.id) ?? 0;
           const ruleCount = rulesByCategory.get(category.id) ?? 0;
           const subtitle = [
+            category.flow === 'income' ? 'Entrata' : null,
             countLabel(txCount, 'movimento', 'movimenti'),
             ruleCount > 0 ? countLabel(ruleCount, 'regola', 'regole') : null,
           ]

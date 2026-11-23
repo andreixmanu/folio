@@ -5,7 +5,7 @@ import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { z } from 'zod';
 
-import { AppText, Icon, IconBadge, PressableScale } from '@/components/ui';
+import { AppText, Icon, IconBadge, PressableScale, SegmentedControl } from '@/components/ui';
 import { Check } from '@/components/ui/icons';
 import { useKeyboardInset } from '@/lib/use-keyboard-visible';
 import { useTheme } from '@/theme';
@@ -14,6 +14,7 @@ import {
   CUSTOM_CATEGORY_COLORS,
   CUSTOM_CATEGORY_ICONS,
   type Category,
+  type CategoryFlow,
   type CategoryIconName,
 } from '../model';
 import { CUSTOM_LABEL_MAX, cleanCategoryLabel, type CustomCategoryInput } from '../store';
@@ -24,7 +25,13 @@ export type CategoryFormValues = {
   label: string;
   icon: CategoryIconName;
   colorIndex: number;
+  flow: CategoryFlow;
 };
+
+const FLOW_OPTIONS: { value: CategoryFlow; label: string }[] = [
+  { value: 'expense', label: 'Spesa' },
+  { value: 'income', label: 'Entrata' },
+];
 
 /** Name is required, at most 32 characters, and unique among all categories (case-insensitive). */
 export function categoryFormSchema(takenLabels: readonly string[]) {
@@ -46,6 +53,7 @@ export function categoryFormSchema(takenLabels: readonly string[]) {
       .int()
       .min(0)
       .max(CUSTOM_CATEGORY_COLORS.length - 1),
+    flow: z.enum(['expense', 'income']).default('expense'),
   });
 }
 
@@ -63,6 +71,7 @@ export function toCategoryInput(values: CategoryFormValues): CustomCategoryInput
     label: cleanCategoryLabel(values.label),
     icon: values.icon,
     color: color ? { ...color } : { dark: '#9A9AA8', light: '#6B6B78' },
+    flow: values.flow === 'income' ? 'income' : 'expense',
   };
 }
 
@@ -132,6 +141,7 @@ export function CategoryEditorForm({
       label: initial?.label ?? '',
       icon: initial?.icon && (CUSTOM_CATEGORY_ICONS as readonly string[]).includes(initial.icon) ? initial.icon : 'Tag',
       colorIndex: colorIndexOf(initial?.color),
+      flow: initial?.flow === 'income' ? 'income' : 'expense',
     },
     resolver: zodResolver(categoryFormSchema(takenLabels)) as never,
     mode: 'onChange',
@@ -139,6 +149,7 @@ export function CategoryEditorForm({
   const icon = useWatch({ control, name: 'icon' });
   const colorIndex = useWatch({ control, name: 'colorIndex' });
   const label = useWatch({ control, name: 'label' });
+  const flow = useWatch({ control, name: 'flow' });
   const color = CUSTOM_CATEGORY_COLORS[colorIndex] ?? CUSTOM_CATEGORY_COLORS[0];
   const swatch = color ? color[theme.scheme] : theme.colors.textTertiary;
   const error = formState.errors.label?.message;
@@ -186,6 +197,28 @@ export function CategoryEditorForm({
             {error}
           </AppText>
         ) : null}
+      </View>
+
+      <View style={{ gap: theme.spacing.sm }}>
+        <AppText variant="caption" color="textSecondary">
+          Tipo
+        </AppText>
+        <Controller
+          control={control}
+          name="flow"
+          render={({ field }) => (
+            <SegmentedControl
+              size="sm"
+              testID="category-flow"
+              options={FLOW_OPTIONS}
+              value={field.value}
+              onChange={field.onChange}
+            />
+          )}
+        />
+        <AppText variant="caption" color="textTertiary">
+          {flow === 'income' ? 'Conta negli incassi, non nelle spese.' : 'Conta nelle spese.'}
+        </AppText>
       </View>
 
       <AppText variant="caption" color="textSecondary">

@@ -1,6 +1,7 @@
 /**
  * Budget analytics. Every sum is accumulated in cents and converted back once.
- * Spending is outflows excluding transfers. Income is inflows categorised as income or interest.
+ * Spending is outflows excluding transfers and custom income categories.
+ * Income is inflows in a built-in income category or a custom income category.
  */
 
 import { isContoDepositoMove } from './categorize';
@@ -48,12 +49,21 @@ function inRange(date: string, range: DateRange): boolean {
   return date >= range.from && date <= range.to;
 }
 
-function isSpent(tx: Transaction): boolean {
-  return tx.amount.amount < 0 && tx.categoryId !== 'transfers';
+function resolveIncomeIds(incomeIds?: ReadonlySet<CategoryId>): ReadonlySet<CategoryId> {
+  return incomeIds ?? INCOME_CATEGORY_IDS;
 }
 
-function isIncome(tx: Transaction): boolean {
-  return tx.amount.amount > 0 && tx.categoryId != null && INCOME_CATEGORY_IDS.has(tx.categoryId);
+/** Custom income categories are in `incomeIds` and not in the built-in set. Their outflows are not spending. */
+function isCustomIncome(tx: Transaction, incomeIds: ReadonlySet<CategoryId>): boolean {
+  return tx.categoryId != null && incomeIds.has(tx.categoryId) && !INCOME_CATEGORY_IDS.has(tx.categoryId);
+}
+
+function isSpent(tx: Transaction, incomeIds: ReadonlySet<CategoryId>): boolean {
+  return tx.amount.amount < 0 && tx.categoryId !== 'transfers' && !isCustomIncome(tx, incomeIds);
+}
+
+function isIncome(tx: Transaction, incomeIds: ReadonlySet<CategoryId>): boolean {
+  return tx.amount.amount > 0 && tx.categoryId != null && incomeIds.has(tx.categoryId);
 }
 
 export type CategorySpend = {
@@ -63,10 +73,15 @@ export type CategorySpend = {
   count: number;
 };
 
-export function spendingByCategory(txs: readonly Transaction[], range: DateRange): CategorySpend[] {
+export function spendingByCategory(
+  txs: readonly Transaction[],
+  range: DateRange,
+  incomeIds?: ReadonlySet<CategoryId>,
+): CategorySpend[] {
+  const ids = resolveIncomeIds(incomeIds);
   const cents = new Map<CategoryId, { cents: number; count: number }>();
   for (const tx of txs) {
-    if (!isSpent(tx) || !inRange(tx.bookingDate, range)) continue;
+    if (!isSpent(tx, ids) || !inRange(tx.bookingDate, range)) continue;
     const categoryId = tx.categoryId ?? 'other';
     const bucket = cents.get(categoryId) ?? { cents: 0, count: 0 };
     bucket.cents += Math.abs(toCents(tx.amount.amount));
@@ -82,17 +97,19 @@ export function spendingByCategory(txs: readonly Transaction[], range: DateRange
     .sort((a, b) => b.total - a.total || a.categoryId.localeCompare(b.categoryId));
 }
 
-/** Positive euros spent in the range (outflows, transfers excluded). */
-export function totalSpent(txs: readonly Transaction[], range: DateRange): number {
+/** Positive euros spent in the range (outflows, transfers and custom income categories excluded). */
+export function totalSpent(txs: readonly Transaction[], range: DateRange, incomeIds?: ReadonlySet<CategoryId>): number {
+  const ids = resolveIncomeIds(incomeIds);
   return sumAmounts(
-    txs.filter((tx) => isSpent(tx) && inRange(tx.bookingDate, range)).map((tx) => Math.abs(tx.amount.amount)),
+    txs.filter((tx) => isSpent(tx, ids) && inRange(tx.bookingDate, range)).map((tx) => Math.abs(tx.amount.amount)),
   );
 }
 
 /** Positive euros of income in the range. */
-export function totalIncome(txs: readonly Transaction[], range: DateRange): number {
+export function totalIncome(txs: readonly Transaction[], range: DateRange, incomeIds?: ReadonlySet<CategoryId>): number {
+  const ids = resolveIncomeIds(incomeIds);
   return sumAmounts(
-    txs.filter((tx) => isIncome(tx) && inRange(tx.bookingDate, range)).map((tx) => tx.amount.amount),
+    txs.filter((tx) => isIncome(tx, ids) && inRange(tx.bookingDate, range)).map((tx) => tx.amount.amount),
   );
 }
 
@@ -102,12 +119,18 @@ export type CategoryShare = CategorySpend & {
 };
 
 /** Largest month-to-date categories, each with its share of all spending. */
-export function topCategoryShares(txs: readonly Transaction[], now: Date, limit = 5): CategoryShare[] {
+export function topCategoryShares(
+  txs: readonly Transaction[],
+  now: Date,
+  limit = 5,
+  incomeIds?: ReadonlySet<CategoryId>,
+): CategoryShare[] {
+  const ids = resolveIncomeIds(incomeIds);
   const today = toISODate(now);
   const range: DateRange = { from: startOfMonth(today), to: today };
-  const total = totalSpent(txs, range);
+  const total = totalSpent(txs, range, ids);
   const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
-  return spendingByCategory(txs, range)
+  return spendingByCategory(txs, range, ids)
     .slice(0, cap)
     .map((row) => ({
       ...row,
@@ -132,10 +155,14 @@ export type MonthCumulative = {
   points: CumulativePoint[];
 };
 
-function spendByDay(txs: readonly Transaction[], ym: string): Map<number, number> {
+function spendByDay(
+  txs: readonly Transaction[],
+  ym: string,
+  incomeIds: ReadonlySet<CategoryId>,
+): Map<number, number> {
   const days = new Map<number, number>();
   for (const tx of txs) {
-    if (!isSpent(tx) || yearMonth(tx.bookingDate) !== ym) continue;
+    if (!isSpent(tx, incomeIds) || yearMonth(tx.bookingDate) !== ym) continue;
     const day = dayOfMonth(tx.bookingDate);
     days.set(day, (days.get(day) ?? 0) + Math.abs(toCents(tx.amount.amount)));
   }
@@ -158,14 +185,19 @@ function running(byDay: ReadonlyMap<number, number>, length: number): number[] {
  * past its last day (March 31 vs February 28). Days after the cursor are null
  * on the current series.
  */
-export function monthToDateCumulative(txs: readonly Transaction[], month: Date): MonthCumulative {
+export function monthToDateCumulative(
+  txs: readonly Transaction[],
+  month: Date,
+  incomeIds?: ReadonlySet<CategoryId>,
+): MonthCumulative {
+  const ids = resolveIncomeIds(incomeIds);
   const cursor = toISODate(month);
   const currentYm = yearMonth(cursor);
   const previousYm = yearMonth(startOfMonth(addDays(startOfMonth(cursor), -1)));
   const currentLength = daysInMonth(Number(currentYm.slice(0, 4)), Number(currentYm.slice(5, 7)) - 1);
   const previousLength = daysInMonth(Number(previousYm.slice(0, 4)), Number(previousYm.slice(5, 7)) - 1);
-  const currentRun = running(spendByDay(txs, currentYm), currentLength);
-  const previousRun = running(spendByDay(txs, previousYm), previousLength);
+  const currentRun = running(spendByDay(txs, currentYm, ids), currentLength);
+  const previousRun = running(spendByDay(txs, previousYm, ids), previousLength);
   const cutoffDay = dayOfMonth(cursor);
 
   const points: CumulativePoint[] = [];
@@ -194,8 +226,12 @@ export type MonthSpendComparison = {
 };
 
 /** This month's spend against last month, aligned on the day of month. */
-export function monthSpendComparison(txs: readonly Transaction[], now: Date): MonthSpendComparison {
-  return comparisonFromCumulative(monthToDateCumulative(txs, now));
+export function monthSpendComparison(
+  txs: readonly Transaction[],
+  now: Date,
+  incomeIds?: ReadonlySet<CategoryId>,
+): MonthSpendComparison {
+  return comparisonFromCumulative(monthToDateCumulative(txs, now, incomeIds));
 }
 
 export type MonthTrend = {
@@ -206,8 +242,14 @@ export type MonthTrend = {
 };
 
 /** `months` calendar months ending at `now`, oldest first. */
-export function monthlyTrend(txs: readonly Transaction[], months: number, now: Date = new Date()): MonthTrend[] {
+export function monthlyTrend(
+  txs: readonly Transaction[],
+  months: number,
+  now: Date = new Date(),
+  incomeIds?: ReadonlySet<CategoryId>,
+): MonthTrend[] {
   if (months <= 0) return [];
+  const ids = resolveIncomeIds(incomeIds);
   const end = yearMonth(toISODate(now));
   let cursor = yearMonth(addMonths(`${end}-01`, -(months - 1)));
   const points: MonthTrend[] = [];
@@ -216,8 +258,8 @@ export function monthlyTrend(txs: readonly Transaction[], months: number, now: D
     const to = endOfMonth(from);
     points.push({
       month: cursor,
-      spent: totalSpent(txs, { from, to }),
-      income: totalIncome(txs, { from, to }),
+      spent: totalSpent(txs, { from, to }, ids),
+      income: totalIncome(txs, { from, to }, ids),
     });
     cursor = yearMonth(addMonths(from, 1));
   }
@@ -236,11 +278,13 @@ export function merchantsForCategory(
   txs: readonly Transaction[],
   categoryId: CategoryId,
   range: DateRange,
+  incomeIds?: ReadonlySet<CategoryId>,
 ): MerchantSpend[] {
+  const ids = resolveIncomeIds(incomeIds);
   const buckets = new Map<string, { cents: number; count: number }>();
   for (const tx of txs) {
     if (isContoDepositoMove(tx)) continue;
-    if (!isSpent(tx) || tx.categoryId !== categoryId || !inRange(tx.bookingDate, range)) continue;
+    if (!isSpent(tx, ids) || tx.categoryId !== categoryId || !inRange(tx.bookingDate, range)) continue;
     const key = tx.merchantKey?.trim() || '';
     if (!key) continue;
     const bucket = buckets.get(key) ?? { cents: 0, count: 0 };
@@ -284,14 +328,16 @@ export function budgetProgress(
   budgets: readonly Budget[],
   txs: readonly Transaction[],
   month: Date,
+  incomeIds?: ReadonlySet<CategoryId>,
 ): BudgetProgress[] {
+  const ids = resolveIncomeIds(incomeIds);
   const cursor = toISODate(month);
   const range: DateRange = { from: startOfMonth(cursor), to: endOfMonth(cursor) };
   // Progress is month-to-date: only days up to the cursor count.
   range.to = cursor;
   return budgets.map((budget) => {
     const spentCents = txs.reduce((sum, tx) => {
-      if (!isSpent(tx) || tx.categoryId !== budget.categoryId || !inRange(tx.bookingDate, range)) return sum;
+      if (!isSpent(tx, ids) || tx.categoryId !== budget.categoryId || !inRange(tx.bookingDate, range)) return sum;
       return sum + Math.abs(toCents(tx.amount.amount));
     }, 0);
     const limitCents = toCents(budget.monthlyLimit);
@@ -381,11 +427,17 @@ function priorPeriod(period: BudgetPeriod, current: DateRange): DateRange {
 }
 
 /** Spend in `period` against the equal window immediately before it. */
-export function periodComparison(txs: readonly Transaction[], period: BudgetPeriod, now: Date): PeriodComparison {
+export function periodComparison(
+  txs: readonly Transaction[],
+  period: BudgetPeriod,
+  now: Date,
+  incomeIds?: ReadonlySet<CategoryId>,
+): PeriodComparison {
+  const ids = resolveIncomeIds(incomeIds);
   const current = periodRange(period, now);
   const prior = priorPeriod(period, current);
-  const spent = totalSpent(txs, current);
-  const previous = totalSpent(txs, prior);
+  const spent = totalSpent(txs, current, ids);
+  const previous = totalSpent(txs, prior, ids);
   const delta = fromCents(toCents(spent) - toCents(previous));
   const changePct = previous === 0 ? null : (delta / previous) * 100;
   return { spent, previous, delta, changePct };
@@ -397,8 +449,12 @@ export type CategoryBreakdown = CategorySpend & {
 };
 
 /** Spending by category, largest first. `share` is 0–100. Transfers are excluded. */
-export function categoryBreakdown(txs: readonly Transaction[], range: DateRange): CategoryBreakdown[] {
-  const rows = spendingByCategory(txs, range);
+export function categoryBreakdown(
+  txs: readonly Transaction[],
+  range: DateRange,
+  incomeIds?: ReadonlySet<CategoryId>,
+): CategoryBreakdown[] {
+  const rows = spendingByCategory(txs, range, incomeIds);
   const totalCents = rows.reduce((sum, row) => sum + toCents(row.total), 0);
   return rows
     .map((row) => ({
@@ -418,7 +474,9 @@ export function transactionsForCategory(
   txs: readonly Transaction[],
   categoryId: CategoryId,
   range: DateRange,
+  incomeIds?: ReadonlySet<CategoryId>,
 ): Transaction[] {
+  const ids = resolveIncomeIds(incomeIds);
   return txs
     .filter((tx) => {
       if (isContoDepositoMove(tx)) return false;
@@ -426,7 +484,7 @@ export function transactionsForCategory(
       const id = tx.categoryId ?? 'other';
       if (id !== categoryId) return false;
       if (categoryId === 'transfers') return tx.amount.amount < 0;
-      return isSpent(tx);
+      return isSpent(tx, ids);
     })
     .sort((a, b) => b.bookingDate.localeCompare(a.bookingDate) || b.id.localeCompare(a.id));
 }
@@ -523,16 +581,23 @@ function comparisonFromCumulative(series: MonthCumulative): MonthSpendComparison
   return { spent, previous: sameDay, delta, changePct };
 }
 
-let screenNumbersCache: { txs: readonly Transaction[]; today: string; value: BudgetScreenNumbers } | undefined;
+let screenNumbersCache:
+  | { txs: readonly Transaction[]; today: string; incomeIds: ReadonlySet<CategoryId>; value: BudgetScreenNumbers }
+  | undefined;
 
 /**
  * Spent, the month curve, the category split, the six-month trend, the five
  * recent rows, and every Analisi period. One walk. Cached on the array and
  * the civil day, so a second mounted screen does not walk the book again.
  */
-export function budgetScreenNumbers(txs: readonly Transaction[], today: string): BudgetScreenNumbers {
+export function budgetScreenNumbers(
+  txs: readonly Transaction[],
+  today: string,
+  incomeIds?: ReadonlySet<CategoryId>,
+): BudgetScreenNumbers {
+  const ids = resolveIncomeIds(incomeIds);
   const hit = screenNumbersCache;
-  if (hit && hit.txs === txs && hit.today === today) return hit.value;
+  if (hit && hit.txs === txs && hit.today === today && hit.incomeIds === ids) return hit.value;
 
   const currentYm = yearMonth(today);
   const previousYm = yearMonth(startOfMonth(addDays(startOfMonth(today), -1)));
@@ -561,7 +626,7 @@ export function budgetScreenNumbers(txs: readonly Transaction[], today: string):
 
   for (const tx of txs) {
     if (!isContoDepositoMove(tx)) considerRecent(recent, tx, SCREEN_RECENT);
-    if (isSpent(tx)) {
+    if (isSpent(tx, ids)) {
       const cents = Math.abs(toCents(tx.amount.amount));
       const ym = yearMonth(tx.bookingDate);
       if (ym === currentYm) {
@@ -585,7 +650,7 @@ export function budgetScreenNumbers(txs: readonly Transaction[], today: string):
       for (const month of trend) {
         if (tx.bookingDate >= month.from && tx.bookingDate <= month.to) month.spent += cents;
       }
-    } else if (isIncome(tx)) {
+    } else if (isIncome(tx, ids)) {
       const cents = toCents(tx.amount.amount);
       for (const month of trend) {
         if (tx.bookingDate >= month.from && tx.bookingDate <= month.to) month.income += cents;
@@ -629,6 +694,6 @@ export function budgetScreenNumbers(txs: readonly Transaction[], today: string):
     })),
     periods,
   };
-  screenNumbersCache = { txs, today, value };
+  screenNumbersCache = { txs, today, incomeIds: ids, value };
   return value;
 }

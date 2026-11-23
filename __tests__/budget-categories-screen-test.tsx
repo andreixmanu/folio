@@ -93,7 +93,7 @@ describe('categories screen', () => {
     await settle();
 
     const [created] = useBudgetStore.getState().customCategories;
-    expect(created).toMatchObject({ label: 'Regali', icon: 'Gift', custom: true });
+    expect(created).toMatchObject({ label: 'Regali', icon: 'Gift', custom: true, flow: 'expense' });
     if (!created) return;
     expect(screen.getByTestId(`custom-category-${created.id}`)).toBeTruthy();
 
@@ -109,6 +109,29 @@ describe('categories screen', () => {
     await settle();
     expect(useBudgetStore.getState().customCategories).toEqual([]);
     expect(screen.queryByTestId(`custom-category-${created.id}`)).toBeNull();
+  });
+
+  test('a new category can be an income category and edited back to an expense', async () => {
+    await renderWithProviders(<CategoriesScreen />);
+    await fireEvent.press(await screen.findByTestId('category-create'));
+    await fireEvent.changeText(screen.getByTestId('category-name-input'), 'Freelance');
+    expect(screen.getByText('Conta nelle spese.')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('category-flow-income'));
+    expect(screen.getByText('Conta negli incassi, non nelle spese.')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('category-editor-save'));
+    await settle();
+
+    const created = useBudgetStore.getState().customCategories[0];
+    expect(created).toMatchObject({ label: 'Freelance', flow: 'income' });
+    if (!created) return;
+    expect(screen.getByText('Entrata · 0 movimenti')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId(`custom-category-${created.id}`));
+    await fireEvent.press(screen.getByTestId('category-flow-expense'));
+    await fireEvent.press(screen.getByTestId('category-editor-save'));
+    await settle();
+    expect(useBudgetStore.getState().customCategories[0]?.flow).toBe('expense');
+    expect(screen.queryByText('Entrata · 0 movimenti')).toBeNull();
   });
 
   test('transaction picker creates a category inline, assigns it, and can go back to auto', async () => {

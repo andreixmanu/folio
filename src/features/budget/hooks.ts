@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { budgetProgress } from './analytics';
+import { budgetProgress, budgetScreenNumbers, type BudgetScreenNumbers } from './analytics';
 import { applyCategories } from './categorize';
 import { budgetSource } from './data-source';
 import { civilDate, msUntilNextRomeMidnight, toISODate } from './dates';
@@ -10,6 +10,7 @@ import type { Account, CategoryId, Rule, Transaction } from './model';
 import { detectRecurring } from './recurring';
 import { useBudgetStore } from './store';
 import { mergeSubscriptions } from './subscriptions';
+import { useIncomeCategoryIds } from './use-categories';
 
 const STALE_MS = 60_000;
 
@@ -137,8 +138,21 @@ export function useRecurring(transactions: readonly Transaction[] | undefined, t
 
 export function useBudgetProgress(transactions: readonly Transaction[] | undefined, today: string) {
   const budgets = useBudgetStore((state) => state.budgets);
+  const incomeIds = useIncomeCategoryIds();
   return useMemo(
-    () => (transactions ? budgetProgress(budgets, transactions, civilDate(today)) : undefined),
-    [transactions, budgets, today],
+    () => (transactions ? budgetProgress(budgets, transactions, civilDate(today), incomeIds) : undefined),
+    [transactions, budgets, today, incomeIds],
+  );
+}
+
+/** Panoramica and Analisi figures. Custom income categories are included. */
+export function useBudgetScreenNumbers(
+  transactions: readonly Transaction[] | undefined,
+  today: string,
+): BudgetScreenNumbers | null {
+  const incomeIds = useIncomeCategoryIds();
+  return useMemo(
+    () => (transactions ? budgetScreenNumbers(transactions, today, incomeIds) : null),
+    [transactions, today, incomeIds],
   );
 }

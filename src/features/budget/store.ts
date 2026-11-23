@@ -15,6 +15,7 @@ import {
   toCents,
   type Budget,
   type Category,
+  type CategoryFlow,
   type CategoryIconName,
   type CategoryId,
   type CustomCategoryId,
@@ -33,6 +34,8 @@ export type CustomCategoryInput = {
   label: string;
   icon: CategoryIconName;
   color: { dark: string; light: string };
+  /** Missing means expense. */
+  flow?: CategoryFlow;
 };
 
 /** Longest custom label kept, in characters. */
@@ -218,7 +221,8 @@ function sanitizeCustomCategories(value: unknown): Category[] | null {
     const dark = typeof raw.color?.dark === 'string' && HEX_RE.test(raw.color.dark) ? raw.color.dark : fallback.dark;
     const light = typeof raw.color?.light === 'string' && HEX_RE.test(raw.color.light) ? raw.color.light : fallback.light;
     seen.add(raw.id);
-    out.push({ id: raw.id, label, icon, color: { dark, light }, custom: true });
+    const flow: CategoryFlow = raw.flow === 'income' ? 'income' : 'expense';
+    out.push({ id: raw.id, label, icon, color: { dark, light }, custom: true, flow });
   }
   return out;
 }
@@ -294,7 +298,14 @@ export const useBudgetStore = create<BudgetState>()(
           return {
             customCategories: [
               ...state.customCategories,
-              { id, label, icon: input.icon, color: { ...input.color }, custom: true },
+              {
+                id,
+                label,
+                icon: input.icon,
+                color: { ...input.color },
+                custom: true,
+                flow: input.flow === 'income' ? 'income' : 'expense',
+              },
             ],
           };
         });
@@ -306,11 +317,13 @@ export const useBudgetStore = create<BudgetState>()(
           customCategories: state.customCategories.map((category) => {
             if (category.id !== id) return category;
             const label = patch.label != null ? cleanCategoryLabel(patch.label) : category.label;
+            const flow: CategoryFlow = patch.flow ?? (category.flow === 'income' ? 'income' : 'expense');
             return {
               ...category,
               label: label || category.label,
               icon: patch.icon ?? category.icon,
               color: patch.color ? { ...patch.color } : category.color,
+              flow,
             };
           }),
         }));

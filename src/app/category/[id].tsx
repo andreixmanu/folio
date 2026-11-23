@@ -23,7 +23,7 @@ import { CategoryBadge, MoneyText, TransactionRow } from '@/features/budget/comp
 import { civilDate } from '@/features/budget/dates';
 import { useCategorizedTransactions, useCivilToday, useRefreshBudget } from '@/features/budget/hooks';
 import { isCategoryId, sumAmounts, type CategoryId } from '@/features/budget/model';
-import { useCategoryResolver } from '@/features/budget/use-categories';
+import { useCategoryResolver, useIncomeCategoryIds } from '@/features/budget/use-categories';
 import { useBalancesHidden } from '@/store/ui-store';
 import { useSyncMode } from '@/store/use-sync-mode';
 import { useTheme } from '@/theme';
@@ -89,6 +89,7 @@ export default function CategoryDetailScreen() {
   }, []);
 
   const transactions = query.data;
+  const incomeIds = useIncomeCategoryIds();
   const retry = () => {
     void bankRefresh.refresh();
   };
@@ -114,8 +115,8 @@ export default function CategoryDetailScreen() {
   } else {
     const category = resolveCategory(categoryId);
     const range = periodRange(period, civilDate(today));
-    const movements = transactionsForCategory(transactions, categoryId, range);
-    const merchants = merchantsForCategory(transactions, categoryId, range);
+    const movements = transactionsForCategory(transactions, categoryId, range, incomeIds);
+    const merchants = merchantsForCategory(transactions, categoryId, range, incomeIds);
     const total = sumAmounts(movements.map((tx) => Math.abs(tx.amount.amount)));
     body = (
       <>

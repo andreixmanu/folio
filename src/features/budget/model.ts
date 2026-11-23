@@ -94,6 +94,9 @@ export type CategoryIconName =
   | 'Star'
   | 'Tag';
 
+/** Custom categories only. Missing means expense, including ones saved before the choice existed. */
+export type CategoryFlow = 'expense' | 'income';
+
 export type Category = {
   id: CategoryId;
   /** Italian label shown in the UI. */
@@ -103,6 +106,11 @@ export type Category = {
   color: { dark: string; light: string };
   /** True for categories Andrei created. Built-ins leave it unset. */
   custom?: boolean;
+  /**
+   * Custom categories only. `income` inflows count as income and never as spending.
+   * Missing means expense.
+   */
+  flow?: CategoryFlow;
 };
 
 /**
@@ -148,8 +156,23 @@ export function isCategoryId(value: unknown): value is CategoryId {
   return isBuiltinCategoryId(value) || isCustomCategoryId(value);
 }
 
-/** Categories whose inflows count as income in totals. */
+/** Built-in categories whose inflows count as income in totals. */
 export const INCOME_CATEGORY_IDS: ReadonlySet<CategoryId> = new Set<CategoryId>(['income', 'interest']);
+
+/**
+ * Built-in income categories plus custom categories Andrei marked as income.
+ * Returns {@link INCOME_CATEGORY_IDS} itself when nothing custom counts, so a
+ * caller can cache on the reference.
+ */
+export function incomeCategoryIds(custom: readonly Pick<Category, 'id' | 'flow'>[]): ReadonlySet<CategoryId> {
+  let ids: Set<CategoryId> | undefined;
+  for (const category of custom) {
+    if (category.flow !== 'income') continue;
+    if (!ids) ids = new Set(INCOME_CATEGORY_IDS);
+    ids.add(category.id);
+  }
+  return ids ?? INCOME_CATEGORY_IDS;
+}
 
 /**
  * Category for an id. Custom ids look in `custom`; an unknown or deleted id

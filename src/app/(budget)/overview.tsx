@@ -17,11 +17,17 @@ import {
   Skeleton,
 } from '@/components/ui';
 import { sumEurBalances, withEstimatedDeposit } from '@/features/budget/account-labels';
-import { budgetScreenNumbers } from '@/features/budget/analytics';
 import { estimatedDepositBalance } from '@/features/budget/categorize';
 import { BudgetHero, CategorySpendRow, RecurringPaymentRow, TransactionRow } from '@/features/budget/components';
 import { civilDate } from '@/features/budget/dates';
-import { useAccounts, useCategorizedTransactions, useCivilToday, useRecurring, useRefreshBudget } from '@/features/budget/hooks';
+import {
+  useAccounts,
+  useBudgetScreenNumbers,
+  useCategorizedTransactions,
+  useCivilToday,
+  useRecurring,
+  useRefreshBudget,
+} from '@/features/budget/hooks';
 import { upcomingPayments } from '@/features/budget/recurring';
 import { formatMoney } from '@/lib/format';
 import { useBalancesHidden } from '@/store/ui-store';
@@ -84,7 +90,7 @@ export default function OverviewScreen() {
   const accounts = accountsQuery.data;
   const transactions = transactionsQuery.data;
   const recurring = useRecurring(transactions, today);
-  const numbers = transactions ? budgetScreenNumbers(transactions, today) : null;
+  const numbers = useBudgetScreenNumbers(transactions, today);
   // The deposit account is not in the bank feed. Until its moves are loaded the
   // card is omitted; once they are, Saldo totale includes the estimate.
   const shownAccounts = accounts

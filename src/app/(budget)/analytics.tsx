@@ -19,13 +19,9 @@ import {
   Skeleton,
 } from '@/components/ui';
 import { ChevronRight } from '@/components/ui/icons';
-import {
-  budgetScreenNumbers,
-  type BudgetPeriod,
-  type CategoryBreakdown,
-} from '@/features/budget/analytics';
+import { type BudgetPeriod, type CategoryBreakdown } from '@/features/budget/analytics';
 import { CategoryBadge, MoneyText } from '@/features/budget/components';
-import { useCategorizedTransactions, useCivilToday, useRefreshBudget } from '@/features/budget/hooks';
+import { useBudgetScreenNumbers, useCategorizedTransactions, useCivilToday, useRefreshBudget } from '@/features/budget/hooks';
 import { isCategoryId } from '@/features/budget/model';
 import { useCategory } from '@/features/budget/use-categories';
 import { formatPercent } from '@/lib/format';
@@ -135,7 +131,7 @@ export default function AnalyticsScreen() {
   }, [categoryParam, period]);
 
   const transactions = query.data;
-  const numbers = transactions ? budgetScreenNumbers(transactions, today) : null;
+  const numbers = useBudgetScreenNumbers(transactions, today);
   const selected = numbers?.periods[period];
   const comparison = selected?.comparison ?? null;
   const breakdown = selected?.breakdown ?? [];

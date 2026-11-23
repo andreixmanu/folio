@@ -153,9 +153,16 @@ export function CategoryPickerSheet({
                         backgroundColor: on ? theme.colors.surfaceMuted : theme.colors.background,
                       }}>
                       <CategoryBadge categoryId={category.id} size={28} />
-                      <AppText variant="label" numberOfLines={2} style={{ flex: 1 }}>
-                        {category.label}
-                      </AppText>
+                      <View style={{ flex: 1 }}>
+                        <AppText variant="label" numberOfLines={2}>
+                          {category.label}
+                        </AppText>
+                        {category.flow === 'income' ? (
+                          <AppText variant="caption" color="textTertiary">
+                            Entrata
+                          </AppText>
+                        ) : null}
+                      </View>
                       {on ? <Icon icon={Check} size={16} color={theme.colors.text} /> : null}
                     </View>
                   </PressableScale>

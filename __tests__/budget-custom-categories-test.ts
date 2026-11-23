@@ -1,12 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act } from '@testing-library/react-native';
 
-import { spendingByCategory } from '@/features/budget/analytics';
+import {
+  budgetProgress,
+  budgetScreenNumbers,
+  monthSpendComparison,
+  monthlyTrend,
+  spendingByCategory,
+  totalIncome,
+  totalSpent,
+} from '@/features/budget/analytics';
 import { applyCategories } from '@/features/budget/categorize';
 import { categoryFormSchema } from '@/features/budget/components/category-editor';
 import {
   CATEGORY_BY_ID,
   DEFAULT_BUDGETS,
+  incomeCategoryIds,
   isCategoryId,
   isCustomCategoryId,
   money,
@@ -70,7 +79,7 @@ describe('custom categories in the store', () => {
     expect(id).toBeTruthy();
     if (!id) return;
     expect(useBudgetStore.getState().customCategories).toEqual([
-      { id, label: 'Regali di Natale', icon: 'Gift', color: GIFT.color, custom: true },
+      { id, label: 'Regali di Natale', icon: 'Gift', color: GIFT.color, custom: true, flow: 'expense' },
     ]);
 
     useBudgetStore.getState().updateCategory(id, { label: 'Regali', icon: 'Heart', color: { dark: '#35C2FF', light: '#0B8EC4' } });
@@ -139,6 +148,20 @@ describe('custom categories in the store', () => {
             { id: 'groceries', label: 'Hijack', icon: 'Car', color: { dark: '#000000', light: '#000000' } },
             { id: 'custom-bad-icon', label: 'Casa 2', icon: 'NotAnIcon', color: { dark: 'red', light: 'blue' } },
             { id: 'custom-empty', label: '   ', icon: 'Car', color: { dark: '#35C2FF', light: '#0B8EC4' } },
+            {
+              id: 'custom-pay-1',
+              label: 'Freelance',
+              icon: 'Briefcase',
+              color: { dark: '#35C2FF', light: '#0B8EC4' },
+              flow: 'income',
+            },
+            {
+              id: 'custom-bad-flow',
+              label: 'Bozza',
+              icon: 'Tag',
+              color: { dark: '#35C2FF', light: '#0B8EC4' },
+              flow: 'nope',
+            },
           ],
           userRules: [
             { id: 'r1', merchantKey: 'feltrinelli', categoryId: 'custom-ok-1', createdAt: '2026-11-01T00:00:00Z' },
@@ -157,14 +180,63 @@ describe('custom categories in the store', () => {
       await useBudgetStore.persist.rehydrate();
     });
     const state = useBudgetStore.getState();
-    expect(state.customCategories.map((category) => [category.id, category.label, category.icon])).toEqual([
-      ['custom-ok-1', 'Auto', 'Car'],
-      ['custom-bad-icon', 'Casa 2', 'Tag'],
+    expect(state.customCategories.map((category) => [category.id, category.label, category.icon, category.flow])).toEqual([
+      ['custom-ok-1', 'Auto', 'Car', 'expense'],
+      ['custom-bad-icon', 'Casa 2', 'Tag', 'expense'],
+      ['custom-pay-1', 'Freelance', 'Briefcase', 'income'],
+      ['custom-bad-flow', 'Bozza', 'Tag', 'expense'],
     ]);
     expect(state.customCategories[1]?.color.dark).toMatch(/^#[0-9A-F]{6}$/i);
     expect(state.userRules.map((rule) => rule.id)).toEqual(['r1']);
     expect(state.categoryOverrides).toEqual({ a: 'custom-ok-1', c: 'health' });
     expect(state.budgets.map((budget) => budget.categoryId)).toEqual(['custom-ok-1']);
+  });
+});
+
+describe('custom income categories', () => {
+  test('income counts in the totals and not in spending; expense stays the default', () => {
+    const incomeId = useBudgetStore.getState().createCategory({ ...GIFT, label: 'Freelance', flow: 'income' });
+    const expenseId = useBudgetStore.getState().createCategory({ ...GIFT, label: 'Regali' });
+    if (!incomeId || !expenseId) throw new Error('not created');
+    expect(useBudgetStore.getState().customCategories.map((category) => category.flow)).toEqual(['income', 'expense']);
+
+    useBudgetStore.getState().updateCategory(incomeId, { flow: 'expense' });
+    expect(useBudgetStore.getState().customCategories[0]?.flow).toBe('expense');
+    useBudgetStore.getState().updateCategory(incomeId, { flow: 'income', label: 'Clienti' });
+    expect(useBudgetStore.getState().customCategories[0]).toMatchObject({ label: 'Clienti', flow: 'income' });
+
+    const ids = incomeCategoryIds(useBudgetStore.getState().customCategories);
+    expect(ids.has('income')).toBe(true);
+    expect(ids.has(incomeId)).toBe(true);
+    expect(ids.has(expenseId)).toBe(false);
+    expect(incomeCategoryIds([])).toBe(incomeCategoryIds([{ id: expenseId, flow: 'expense' }]));
+
+    const rows = applyCategories(
+      [
+        tx({ id: 'fee', amount: money(400), debtorName: 'Cliente', creditorName: undefined }),
+        tx({ id: 'gift', amount: money(-30) }),
+        tx({ id: 'refund-out', amount: money(-10), creditorName: 'Banca' }),
+        tx({ id: 'salary', amount: money(1000), debtorName: 'ACME', remittanceInformation: 'Stipendio', creditorName: undefined }),
+      ],
+      [],
+      { fee: incomeId, gift: expenseId, 'refund-out': incomeId },
+    );
+    const range = { from: '2026-11-01', to: '2026-11-30' };
+    const now = new Date('2026-11-16T12:00:00Z');
+    expect(totalIncome(rows, range, ids)).toBe(1400);
+    expect(totalSpent(rows, range, ids)).toBe(30);
+    expect(spendingByCategory(rows, range, ids).map((row) => row.categoryId)).toEqual([expenseId]);
+    expect(monthlyTrend(rows, 1, now, ids)[0]).toMatchObject({ spent: 30, income: 1400 });
+    expect(monthSpendComparison(rows, now, ids).spent).toBe(30);
+    expect(budgetScreenNumbers(rows, '2026-11-16', ids).comparison.spent).toBe(30);
+    expect(budgetScreenNumbers(rows, '2026-11-16', ids).trend.find((point) => point.month === '2026-11')).toMatchObject({
+      spent: 30,
+      income: 1400,
+    });
+    expect(budgetProgress([{ categoryId: incomeId, monthlyLimit: 100, currency: 'EUR' }], rows, now, ids)[0]?.spent).toBe(0);
+    // Without the income set, the custom inflow is invisible and the outflow counts as spending.
+    expect(totalIncome(rows, range)).toBe(1000);
+    expect(totalSpent(rows, range)).toBe(40);
   });
 });
 
@@ -179,5 +251,8 @@ describe('category form validation', () => {
     expect(schema.safeParse({ label: 'regali', icon: 'Car', colorIndex: 0 }).success).toBe(false);
     expect(schema.safeParse({ label: 'Auto', icon: 'Nope', colorIndex: 0 }).success).toBe(false);
     expect(schema.safeParse({ label: 'Auto', icon: 'Car', colorIndex: 99 }).success).toBe(false);
+    expect(schema.safeParse({ label: 'Auto', icon: 'Car', colorIndex: 0 }).data?.flow).toBe('expense');
+    expect(schema.safeParse({ label: 'Auto', icon: 'Car', colorIndex: 0, flow: 'income' }).data?.flow).toBe('income');
+    expect(schema.safeParse({ label: 'Auto', icon: 'Car', colorIndex: 0, flow: 'both' }).success).toBe(false);
   });
 });
