@@ -10,10 +10,11 @@ import {
   mapIbkrToPositions,
   type IbkrLiveQuotes,
 } from './ibkr';
+import { fetchOkx, mapOkxToPositions, okxHistoryPartial, okxStatusNote, overlayOkxQuotes } from './okx';
 import { assembleValueHistory, buildSnapshot } from './portfolio';
 import { queryKeys } from './query-keys';
 import { RANGE_SPECS } from './ranges';
-import { newsSource, priceSources, TANGEM_SOURCE } from './sources';
+import { newsSource, OKX_SOURCE, priceSources, TANGEM_SOURCE } from './sources';
 import type { AssetClass, NewsCategory, Position, PriceSeries, Source, TimeRange } from './types';
 import { fetchWallets, mapWalletsToPositions, walletStatusNote } from './wallets';
 
@@ -54,19 +55,39 @@ export function useIbkrPositions() {
   });
 }
 
+function useOkx() {
+  return useQuery({
+    queryKey: queryKeys.okx,
+    queryFn: ({ signal }) => fetchOkx(signal),
+    staleTime: WALLETS_STALE_MS,
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
+    retryOnMount: false,
+  });
+}
+
 function usePositions() {
   const wallets = useWallets();
   const ibkr = useIbkrPositions();
-  const sources = useMemo<Source[]>(() => [ibkrSource(ibkr.data), TANGEM_SOURCE], [ibkr.data]);
+  const okx = useOkx();
+  const okxOn = okx.data?.configured === true;
+  const sources = useMemo<Source[]>(
+    () => [ibkrSource(ibkr.data), TANGEM_SOURCE, ...(okxOn ? [OKX_SOURCE] : [])],
+    [ibkr.data, okxOn],
+  );
   const positions = useMemo(
     () => [
       ...(ibkr.data ? mapIbkrToPositions(ibkr.data) : []),
       ...(wallets.data ? mapWalletsToPositions(wallets.data) : []),
+      ...mapOkxToPositions(okx.data),
     ],
-    [ibkr.data, wallets.data],
+    [ibkr.data, wallets.data, okx.data],
   );
-  const settled = (wallets.isSuccess || wallets.isError) && (ibkr.isSuccess || ibkr.isError);
-  return { sources, positions, wallets, ibkr, settled };
+  const settled =
+    (wallets.isSuccess || wallets.isError) &&
+    (ibkr.isSuccess || ibkr.isError) &&
+    (okx.isSuccess || okx.isError);
+  return { sources, positions, wallets, ibkr, okx, settled };
 }
 
 function useStockQuotes(ids: string[], enabled: boolean) {
@@ -121,7 +142,12 @@ type Book = {
  * loading, stocks keep the statement mark (no partial flag yet) so a cold start
  * can paint the last book. A failed feed keeps the mark and flags the total partial.
  */
-function useBook(positions: Position[], ibkrData: Parameters<typeof mergeIbkrQuotes>[0] | undefined, settled: boolean) {
+function useBook(
+  positions: Position[],
+  ibkrData: Parameters<typeof mergeIbkrQuotes>[0] | undefined,
+  okxData: Parameters<typeof overlayOkxQuotes>[0],
+  settled: boolean,
+) {
   const cryptoSymbols = symbolsOf(positions, 'crypto');
   const stockIds = stockIdsOf(positions);
   const crypto = useCryptoQuotes(cryptoSymbols, settled);
@@ -130,42 +156,51 @@ function useBook(positions: Position[], ibkrData: Parameters<typeof mergeIbkrQuo
   const book = useMemo<Book>(() => {
     const merged = ibkrData ? mergeIbkrQuotes(ibkrData, stock.data, liveFailed) : { quotes: [], partial: false };
     return {
-      quotes: [...(crypto.data?.quotes ?? []), ...merged.quotes],
+      quotes: [...overlayOkxQuotes(okxData, crypto.data?.quotes ?? []), ...merged.quotes],
       stockPartial: merged.partial,
       hint: stock.data?.hint ?? null,
     };
-  }, [ibkrData, stock.data, liveFailed, crypto.data]);
+  }, [ibkrData, okxData, stock.data, liveFailed, crypto.data]);
   return { crypto, stock, cryptoSymbols, stockIds, ...book };
 }
 
 /**
- * Portfolio snapshot = IBKR stocks/ETFs at the latest EUR print + Tangem quantities ×
- * live Kraken prices. Each source fails on its own: a Kraken outage still shows the stocks,
- * a Yahoo miss keeps the statement mark, and the hero marks that total as partial.
- * A later price failure keeps the previous numbers (`stale`).
+ * Portfolio snapshot = IBKR stocks/ETFs at the latest EUR print + Tangem and OKX quantities ×
+ * live Kraken prices (OKX's own EUR price when Kraken does not list the coin). Each source
+ * fails on its own: a Kraken outage still shows the stocks, a Yahoo miss keeps the statement
+ * mark, and the hero marks that total as partial. A later price failure keeps the previous
+ * numbers (`stale`).
  */
 export function usePortfolio() {
-  const { sources, positions, wallets, ibkr, settled } = usePositions();
-  const { crypto, stock, cryptoSymbols, quotes, stockPartial, hint } = useBook(positions, ibkr.data, settled);
+  const { sources, positions, wallets, ibkr, okx, settled } = usePositions();
+  const { crypto, stock, cryptoSymbols, quotes, stockPartial, hint } = useBook(positions, ibkr.data, okx.data, settled);
   const cryptoPending = cryptoSymbols.length > 0 && !crypto.data && !crypto.isError;
   const ready = settled && !cryptoPending;
-  const missingCrypto = cryptoSymbols.length > 0 && crypto.isError && !crypto.data;
   const missingIbkr = ibkr.isError;
   const missingWallets = wallets.isError;
+  const missingOkx = okx.isError || okx.data?.unreachable === true;
+  const okxGap = okx.data?.configured === true && okx.data.partial === true;
 
   const snapshot = useMemo(() => {
     if (!ready) return undefined;
-    const updatedAt = stock.data?.updatedAt ?? crypto.data?.updatedAt ?? ibkr.data?.fetchedAt ?? new Date().toISOString();
+    const updatedAt =
+      stock.data?.updatedAt ?? crypto.data?.updatedAt ?? okx.data?.updatedAt ?? ibkr.data?.fetchedAt ?? new Date().toISOString();
     return buildSnapshot(sources, positions, quotes, updatedAt);
-  }, [ready, sources, positions, quotes, stock.data, crypto.data, ibkr.data]);
+  }, [ready, sources, positions, quotes, stock.data, crypto.data, okx.data, ibkr.data]);
 
-  const failedEmpty = !!snapshot && snapshot.holdings.length === 0 && (missingCrypto || missingIbkr || missingWallets);
+  const cryptoGap = (snapshot?.unpriced ?? []).some((symbol) =>
+    positions.some((p) => p.assetClass === 'crypto' && p.symbol === symbol),
+  );
+  const missingCrypto = cryptoSymbols.length > 0 && crypto.isError && !crypto.data && cryptoGap;
+  const sourceGap = missingCrypto || missingIbkr || missingWallets || missingOkx;
+
+  const failedEmpty = !!snapshot && snapshot.holdings.length === 0 && sourceGap;
   const data = snapshot && !failedEmpty ? snapshot : undefined;
   const totalNote = !data
     ? null
     : missingCrypto
       ? 'Totale parziale · prezzi crypto non disponibili'
-      : missingIbkr || missingWallets || stockPartial
+      : missingIbkr || missingWallets || missingOkx || stockPartial || okxGap
         ? 'Totale parziale'
         : null;
 
@@ -176,7 +211,7 @@ export function usePortfolio() {
       ? 'stale'
       : totalNote
         ? 'partial'
-        : !data && (missingCrypto || missingIbkr || missingWallets || crypto.isError)
+        : !data && (sourceGap || crypto.isError)
           ? 'error'
           : 'live';
 
@@ -187,30 +222,36 @@ export function usePortfolio() {
     /** "Mercato chiuso" or "Prezzi ritardati" when the live feed says so. */
     priceHint: hint === 'closed' ? 'Mercato chiuso' : hint === 'delayed' ? 'Prezzi ritardati' : null,
     error: crypto.error,
-    walletNote: joinNotes(ibkrStatusNote(ibkr.data, ibkr.isError), walletStatusNote(wallets.data, wallets.isError)),
+    walletNote: joinNotes(
+      ibkrStatusNote(ibkr.data, ibkr.isError),
+      walletStatusNote(wallets.data, wallets.isError),
+      okxStatusNote(okx.data, okx.isError),
+    ),
     /** IBKR statement date (`YYYY-MM-DD`), end-of-day values. */
     ibkrAsOf: ibkr.data?.asOf ?? null,
     /** Epoch ms of the last successful crypto or stock price fetch. */
     pricesUpdatedAt: Math.max(crypto.dataUpdatedAt || 0, stock.dataUpdatedAt || 0),
-    isFetching: crypto.isFetching || stock.isFetching || wallets.isFetching || ibkr.isFetching,
-    isRefetching: crypto.isRefetching || stock.isRefetching || wallets.isRefetching || ibkr.isRefetching,
-    refetch: () => Promise.all([wallets.refetch(), ibkr.refetch(), crypto.refetch(), stock.refetch()]),
-    refetchWallets: () => Promise.all([wallets.refetch(), ibkr.refetch()]),
+    isFetching: crypto.isFetching || stock.isFetching || wallets.isFetching || ibkr.isFetching || okx.isFetching,
+    isRefetching:
+      crypto.isRefetching || stock.isRefetching || wallets.isRefetching || ibkr.isRefetching || okx.isRefetching,
+    refetch: () => Promise.all([wallets.refetch(), ibkr.refetch(), okx.refetch(), crypto.refetch(), stock.refetch()]),
+    refetchWallets: () => Promise.all([wallets.refetch(), ibkr.refetch(), okx.refetch()]),
   };
 }
 
 /**
- * Value history for a range. Crypto is Kraken OHLC. IBKR stocks/ETFs are the EUR series
- * on `GET /history` (Yahoo × ECB). When that block is missing, the line stays flat at the
- * quote (live, or the statement mark). A quoted coin with no candles is flat too, so it
- * cannot show up as a deposit. `live` pins the last point to the portfolio total only when
- * that total is the same set of holdings. On 1D that pin also rebases the start so the
- * chip equals the sum of the rows' day moves. The payload keeps the range it was fetched
- * for, so a range switch does not relabel the previous series.
+ * Value history for a range. Crypto, including OKX, is current quantity × Kraken OHLC.
+ * IBKR stocks/ETFs are the EUR series on `GET /history` (Yahoo × ECB). When that block is
+ * missing, the line stays flat at the quote (live, or the statement mark). A quoted coin
+ * with no candles is flat too, so it cannot show up as a deposit. An OKX coin without
+ * candles is marked partial ("Storico parziale"). `live` pins the last point to the
+ * portfolio total only when that total is the same set of holdings. On 1D that pin also
+ * rebases the start so the chip equals the sum of the rows' day moves. The payload keeps
+ * the range it was fetched for, so a range switch does not relabel the previous series.
  */
 export function useValueHistory(range: TimeRange, live?: { t: number; value: number }) {
-  const { positions, ibkr, settled } = usePositions();
-  const { cryptoSymbols, stockIds, quotes } = useBook(positions, ibkr.data, settled);
+  const { positions, ibkr, okx, settled } = usePositions();
+  const { cryptoSymbols, stockIds, quotes } = useBook(positions, ibkr.data, okx.data, settled);
 
   const query = useQuery({
     queryKey: queryKeys.history(range, [...cryptoSymbols, ...stockIds]),
@@ -244,7 +285,7 @@ export function useValueHistory(range: TimeRange, live?: { t: number; value: num
       quotes,
       range: payload.range,
       live: liveT && liveValue ? { t: liveT, value: liveValue } : undefined,
-      partial: remote?.partial === true,
+      partial: remote?.partial === true || okxHistoryPartial(positions, payload.series),
     });
   }, [payload, positions, quotes, liveT, liveValue]);
 

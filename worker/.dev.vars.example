@@ -11,3 +11,8 @@ APP_CHAT_TOKEN=change-me-local-dev-token
 # Public Tangem receive addresses (read-only). Never logged or returned by the Worker.
 BTC_ADDRESS=
 ETH_ADDRESS=
+
+# OKX read-only API (Worker secrets). Leave unset to hide OKX. Never commit real values.
+# OKX_API_KEY=
+# OKX_API_SECRET=
+# OKX_API_PASSPHRASE=

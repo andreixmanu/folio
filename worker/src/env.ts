@@ -25,6 +25,12 @@ export type Env = {
   IBKR_FLEX_TOKEN?: string;
   /** IBKR Activity Flex Query id with Open Positions. */
   IBKR_FLEX_QUERY_ID?: string;
+  /** OKX API key (Worker secret, read-only). Never log. */
+  OKX_API_KEY?: string;
+  /** OKX API secret (Worker secret). Never log. */
+  OKX_API_SECRET?: string;
+  /** OKX API passphrase (Worker secret). Never log. */
+  OKX_API_PASSPHRASE?: string;
   /** Open banking (Enable Banking). All unset by default: bank routes answer 503. */
   ENABLE_BANKING_APP_ID?: string;
   /** PKCS#8 PEM private key of the Enable Banking application (Worker secret). */

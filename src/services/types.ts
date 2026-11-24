@@ -1,6 +1,6 @@
 /**
  * Domain types shared by the UI and every data source.
- * Crypto quantities come from the Tangem wallet (`/wallets`); stocks/ETFs come from IBKR Flex (`/positions`).
+ * Crypto quantities come from the Tangem wallet (`/wallets`) and OKX (`/okx`); stocks/ETFs come from IBKR Flex (`/positions`).
  */
 
 export type TimeRange = '1D' | '1W' | '1M' | '1Y' | 'ALL';

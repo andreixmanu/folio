@@ -6,6 +6,7 @@ import { buildSnapshot } from '@/services/portfolio';
 import { priceSources, TANGEM_SOURCE } from '@/services/sources';
 import { fetchIbkrPositions, fetchIbkrQuotes, ibkrQuotes } from '@/services/ibkr';
 import { useUiStore } from '@/store/ui-store';
+import { fetchOkx, type OkxResponse } from '@/services/okx';
 import { fetchWallets, type WalletsResponse } from '@/services/wallets';
 
 import { FIXTURE_IBKR_POSITIONS, FIXTURE_STOCK_QUOTES, IBKR_FIXTURE, IBKR_SOURCE } from '../test/fixtures/ibkr';
@@ -23,6 +24,11 @@ jest.mock('react-native-safe-area-context', () => {
 jest.mock('@/services/wallets', () => {
   const actual = jest.requireActual<typeof import('@/services/wallets')>('@/services/wallets');
   return { ...actual, fetchWallets: jest.fn() };
+});
+
+jest.mock('@/services/okx', () => {
+  const actual = jest.requireActual<typeof import('@/services/okx')>('@/services/okx');
+  return { ...actual, fetchOkx: jest.fn() };
 });
 
 jest.mock('@/services/ibkr', () => {
@@ -56,9 +62,19 @@ jest.mock('@/services/sources', () => {
 });
 
 const fetchWalletsMock = fetchWallets as jest.MockedFunction<typeof fetchWallets>;
+const fetchOkxMock = fetchOkx as jest.MockedFunction<typeof fetchOkx>;
 const fetchIbkrMock = fetchIbkrPositions as jest.MockedFunction<typeof fetchIbkrPositions>;
 const fetchIbkrQuotesMock = fetchIbkrQuotes as jest.MockedFunction<typeof fetchIbkrQuotes>;
 const getQuotesMock = priceSources.crypto.getQuotes as jest.Mock;
+const getHistoryMock = priceSources.crypto.getHistory as jest.Mock;
+
+const okxOff: OkxResponse = {
+  source: 'okx',
+  configured: false,
+  updatedAt: 't',
+  partial: false,
+  positions: [],
+};
 
 const walletsOk: WalletsResponse = {
   updatedAt: '2026-11-16T12:00:00.000Z',
@@ -96,6 +112,8 @@ function triggerRefresh() {
 describe('PortfolioScreen wallets', () => {
   beforeEach(() => {
     fetchWalletsMock.mockReset();
+    fetchOkxMock.mockReset();
+    fetchOkxMock.mockResolvedValue(okxOff);
     fetchIbkrMock.mockReset();
     fetchIbkrMock.mockResolvedValue(IBKR_FIXTURE);
     fetchIbkrQuotesMock.mockReset();
@@ -115,6 +133,13 @@ describe('PortfolioScreen wallets', () => {
       })),
     });
     getQuotesMock.mockReset();
+    getHistoryMock.mockReset();
+    getHistoryMock.mockImplementation(async (_symbols: string[], range: string) => ({
+      source: 'kraken',
+      range,
+      series: [],
+      unsupported: [] as string[],
+    }));
     getQuotesMock.mockImplementation(async (symbols: string[]) => ({
       source: 'kraken',
       updatedAt: 't',
@@ -134,6 +159,7 @@ describe('PortfolioScreen wallets', () => {
     expect(screen.getByTestId('range-1W').props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByText('Tutto')).toBeTruthy();
     expect(screen.getByText('ultima settimana')).toBeTruthy();
+    expect(screen.queryByTestId('source-okx')).toBeNull();
     unmount();
   });
 
@@ -264,6 +290,45 @@ describe('PortfolioScreen wallets', () => {
     expect(screen.queryByTestId('holding-ibkr-vwce')).toBeNull();
     expect(screen.queryByTestId('portfolio-error')).toBeNull();
     expect(fetchIbkrMock.mock.calls.length).toBeLessThan(6);
+    unmount();
+  });
+
+  test('shows OKX in the total, with Kraken prices and a partial flag for an unpriced coin', async () => {
+    fetchWalletsMock.mockResolvedValue(walletsOk);
+    fetchOkxMock.mockResolvedValue({
+      source: 'okx',
+      configured: true,
+      updatedAt: 't',
+      partial: true,
+      positions: [
+        { symbol: 'BTC', name: 'Bitcoin', quantity: 2, priceEur: 50, valueEur: 100, changePct: 1 },
+        { symbol: 'PEPE', name: 'PEPE', quantity: 2, priceEur: 3, valueEur: 6, changePct: 4 },
+      ],
+    });
+    getQuotesMock.mockImplementation(async (symbols: string[]) => ({
+      source: 'kraken',
+      updatedAt: 't',
+      quotes: symbols.filter((s) => s !== 'PEPE').map((symbol) => ({ symbol, price: 100, changePct: 1 })),
+      unsupported: symbols.filter((s) => s === 'PEPE'),
+    }));
+    getHistoryMock.mockImplementation(async (symbols: string[], range: string) => ({
+      source: 'kraken',
+      range,
+      series: symbols
+        .filter((s) => s !== 'PEPE')
+        .map((symbol) => ({ symbol, points: [{ t: 1_000, close: 90 }, { t: 2_000, close: 100 }] })),
+      unsupported: symbols.filter((s) => s === 'PEPE'),
+    }));
+
+    const { unmount } = await renderWithProviders(<PortfolioScreen />);
+    await waitFor(() => expect(screen.getByTestId('holding-okx-btc')).toBeTruthy());
+    expect(screen.getByTestId('source-okx')).toBeTruthy();
+    expect(screen.getByText('OKX')).toBeTruthy();
+    expect(screen.getByTestId('holding-okx-btc')).toHaveTextContent(/200,00/);
+    expect(screen.getByTestId('holding-okx-pepe')).toHaveTextContent(/6,00/);
+    expect(screen.getByText('Totale parziale')).toBeTruthy();
+    expect(screen.getByTestId('partial-history')).toBeTruthy();
+    expect(screen.getByText('Storico parziale')).toBeTruthy();
     unmount();
   });
 });

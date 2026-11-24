@@ -15,6 +15,7 @@ describe('portfolio query cache', () => {
   test('restores wallets, quotes and history, and drops news', async () => {
     const saved = client();
     saved.setQueryData(['wallets'], { updatedAt: 't', source: 'tangem', wallets: [] });
+    saved.setQueryData(['okx'], { source: 'okx', configured: false, partial: false, positions: [], updatedAt: 't' });
     saved.setQueryData(['quotes', 'crypto', 'BTC'], {
       source: 'kraken',
       quotes: [{ symbol: 'BTC', price: 100, changePct: 1 }],
@@ -37,6 +38,7 @@ describe('portfolio query cache', () => {
     const restored = client();
     await restorePortfolioCache(restored);
     expect(restored.getQueryData(['wallets'])).toEqual({ updatedAt: 't', source: 'tangem', wallets: [] });
+    expect(restored.getQueryData(['okx'])).toMatchObject({ configured: false });
     expect(restored.getQueryData(['quotes', 'crypto', 'BTC'])).toMatchObject({
       quotes: [{ symbol: 'BTC', price: 100, changePct: 1 }],
     });

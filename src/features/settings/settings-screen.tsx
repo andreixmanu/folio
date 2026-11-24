@@ -44,7 +44,7 @@ type FutureSource = {
 const FUTURE_SOURCES: FutureSource[] = [
   { key: 'ibkr', title: 'Interactive Brokers', subtitle: 'Flex Query · sola lettura', icon: Landmark, color: '#D81F26', live: true },
   { key: 'wallets', title: 'Wallet crypto', subtitle: 'Tangem · BTC, ETH · sola lettura', icon: Wallet, color: '#B98CFF', live: true },
-  { key: 'exchanges', title: 'Exchange', subtitle: 'API in sola lettura', icon: ArrowLeftRight, color: '#F0B90B' },
+  { key: 'okx', title: 'OKX', subtitle: 'API · sola lettura', icon: ArrowLeftRight, color: '#E8E8ED', live: true },
   { key: 'prices', title: 'Prezzi', subtitle: 'Crypto live da Kraken · azioni da IBKR', icon: Activity, color: '#2FD08A', live: true },
   { key: 'rss', title: 'Feed RSS', subtitle: 'Sole 24 Ore, ANSA, CNBC, FT, CoinDesk e altri', icon: Rss, color: '#FF8A4C', live: true },
 ];

@@ -20,6 +20,7 @@ import { isNewsCategory, type NewsFeed } from "./news/feeds";
 import { loadNews, NEWS_CACHE_CONTROL } from "./news/load";
 import { parseRange, RANGE_SPECS } from "./ranges";
 import { parseSymbols } from "./symbols";
+import { getOkxBook } from "./okx";
 import { getWalletsResponse } from "./wallets";
 import type { FetchImpl } from "./wallets/types";
 import type { XaiFetcher } from "./xai-auth";
@@ -106,6 +107,7 @@ export function createApp(deps: AppDeps = {}) {
         "/chat",
         "/wallets",
         "/positions",
+        "/okx",
         "/ibkr/quotes",
         "/bank/*",
         "/auth/pair",
@@ -386,6 +388,37 @@ export function createApp(deps: AppDeps = {}) {
     } catch (e) {
       const msg = e instanceof FlexError ? e.message : "IBKR non raggiungibile";
       return c.json({ error: msg }, 502);
+    }
+  });
+
+  /**
+   * GET /okx — read-only trading, funding and Simple Earn balances.
+   * Same token as `/positions`. Missing secrets: `{ configured: false }` and no upstream call.
+   * `/positions` itself stays the IBKR book so a Flex failure cannot drop OKX.
+   */
+  app.get("/okx", async (c) => {
+    const denied = await requireAppToken(c.env, c.req.header("X-Folio-Token") ?? "");
+    if (denied) return denied;
+    try {
+      const book = await getOkxBook(c.env, {
+        fetch: fetchImpl,
+        fetchJson: rawFetch,
+        cache,
+        now,
+      });
+      c.header("Cache-Control", "private, max-age=60");
+      if (!book) {
+        return c.json({
+          source: "okx",
+          configured: false,
+          partial: false,
+          positions: [],
+          updatedAt: new Date(now()).toISOString(),
+        });
+      }
+      return c.json(book);
+    } catch {
+      return c.json({ error: "OKX non raggiungibile" }, 502);
     }
   });
 

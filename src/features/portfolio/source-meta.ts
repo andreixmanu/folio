@@ -12,4 +12,5 @@ export const SOURCE_ICONS: Record<SourceKind, LucideIcon> = {
 export const SOURCE_COLORS: Record<string, string> = {
   ibkr: '#D81F26',
   tangem: '#35C2FF',
+  okx: '#E8E8ED',
 };

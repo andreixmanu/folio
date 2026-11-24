@@ -5,7 +5,7 @@ import { AppState } from 'react-native';
 const STORAGE_KEY = 'folio-query-cache-v1';
 /** Last portfolio is still worth showing after a few days offline; quotes refetch on open. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const PERSISTED_ROOTS = new Set(['wallets', 'ibkr', 'quotes', 'history']);
+const PERSISTED_ROOTS = new Set(['wallets', 'ibkr', 'okx', 'quotes', 'history']);
 
 type Persisted = { savedAt: number; state: DehydratedState };
 

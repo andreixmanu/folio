@@ -48,6 +48,12 @@ describe('edge cache skip', () => {
 
     match.mockClear();
     put.mockClear();
+    await handler.fetch(new Request('https://example.com/okx'), envOf(), ctx);
+    expect(match).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+
+    match.mockClear();
+    put.mockClear();
     await handler.fetch(
       new Request('https://example.com/positions', { headers: { 'X-Folio-Token': APP_TOKEN } }),
       envOf(),

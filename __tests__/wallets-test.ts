@@ -89,7 +89,7 @@ describe('mapWalletsToPositions', () => {
 
 describe('sources', () => {
   test('IBKR then Tangem; wallet positions carry no address', () => {
-    expect(SOURCES.map((x) => x.id)).toEqual(['ibkr', 'tangem']);
+    expect(SOURCES.map((x) => x.id)).toEqual(['ibkr', 'tangem', 'okx']);
     expect(JSON.stringify(mapWalletsToPositions(walletsOk))).not.toContain(BTC_ADDRESS);
   });
 });

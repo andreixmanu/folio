@@ -10,6 +10,7 @@ Cloudflare Worker (Hono) that proxies Kraken's free public API (no key) and norm
 | `GET /news` | Finance and crypto headlines aggregated from the RSS/Atom feeds below. Optional `?category=` of `mercati`, `crypto` or `italia` (anything else is 400). Public, no token. Body: `{ updatedAt, items, feeds }` where each feed is `{ id, source, category, ok, count, error? }` | 10 min |
 | `POST /chat` | Assistente mercati (xAI). Header `X-Folio-Token`. SSE: `status` (`thinking`, `searching_web`, `searching_x`), `delta`, `sources`, `error`, `done` | – |
 | `GET /wallets` | Read-only Tangem balances (Bitcoin + Ethereum + USDC/USDT). Header `X-Folio-Token`. Never returns addresses | 60 s private (in-isolate; not the public Cache API) |
+| `GET /okx` | Read-only OKX trading, funding and Simple Earn balances, priced in EUR. Header `X-Folio-Token`. Missing `OKX_API_*` secrets: `{ configured: false }` | 60 s in KV |
 | `GET /health` | Liveness | – |
 
 Ranges → OHLC interval (≤ 720 candles): 1D 15m · 1W 1h · 1M 4h · 1Y 1d · ALL 1w.
@@ -57,7 +58,7 @@ so Expo Go reaches the Worker through the same tunnel as Metro.
 
 ## Assistente (xAI)
 
-The Worker calls xAI with a refresh token stored in KV. `/chat`, `/wallets`, `/positions` and `/bank/*` require `X-Folio-Token`. A paired device token (SHA-256 in the `XAI_AUTH` KV) is accepted. The static `APP_CHAT_TOKEN` is still accepted until `ALLOW_STATIC_APP_TOKEN` is `0`. The OAuth client is public: there is no client secret.
+The Worker calls xAI with a refresh token stored in KV. `/chat`, `/wallets`, `/positions`, `/okx` and `/bank/*` require `X-Folio-Token`. A paired device token (SHA-256 in the `XAI_AUTH` KV) is accepted. The static `APP_CHAT_TOKEN` is still accepted until `ALLOW_STATIC_APP_TOKEN` is `0`. The OAuth client is public: there is no client secret.
 
 Pairing, after the Worker code is deployed (Andrei runs the deploy):
 
