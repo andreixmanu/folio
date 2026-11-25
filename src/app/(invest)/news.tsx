@@ -17,6 +17,9 @@ import { useNews } from '@/services/hooks';
 import { useUiStore, type NewsFilter } from '@/store/ui-store';
 import { enterFade, useTheme } from '@/theme';
 
+/** Rows that animate in: roughly what fits on screen. */
+const FADE_ROWS = 8;
+
 const FILTERS: { value: NewsFilter; label: string }[] = [
   { value: 'all', label: 'Tutte' },
   { value: 'mercati', label: 'Mercati' },
@@ -59,12 +62,23 @@ export default function NewsScreen() {
           </IslandCard>
         ) : (
           <IslandCard index={0} style={{ paddingVertical: theme.spacing.xs }}>
-            {news.data.map((article, i) => (
-              <Animated.View key={article.id} entering={enterFade(i)}>
-                {i > 0 ? <RowSeparator inset={0} /> : null}
-                <ArticleRow article={article} onPress={() => openArticle(article.url)} />
-              </Animated.View>
-            ))}
+            {news.data.map((article, i) => {
+              const row = (
+                <>
+                  {i > 0 ? <RowSeparator inset={0} /> : null}
+                  <ArticleRow article={article} onPress={() => openArticle(article.url)} />
+                </>
+              );
+              // Only the rows on the first screen fade in. A feed has up to 100, and each
+              // entering animation is registered with Reanimated at mount and on every chip change.
+              return i < FADE_ROWS ? (
+                <Animated.View key={article.id} entering={enterFade(i)}>
+                  {row}
+                </Animated.View>
+              ) : (
+                <View key={article.id}>{row}</View>
+              );
+            })}
           </IslandCard>
         )
       ) : (
