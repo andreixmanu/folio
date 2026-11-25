@@ -4,19 +4,13 @@ import { ListRow } from '@/components/ui';
 import { useTheme } from '@/theme';
 
 import { formatDayLabel } from '../analytics';
+import { CADENCE_LABEL } from '../budgets-view';
 import { displayMerchant } from '../merchant';
-import { counterpartyRaw, type RecurringCadence, type RecurringPayment, type Transaction } from '../model';
+import { counterpartyRaw, type RecurringPayment, type Transaction } from '../model';
 import { useCategory } from '../use-categories';
 
 import { CategoryBadge } from './category-badge';
 import { MoneyText } from './money-text';
-
-const CADENCE_LABEL: Record<RecurringCadence, string> = {
-  weekly: 'Ogni settimana',
-  monthly: 'Ogni mese',
-  quarterly: 'Ogni trimestre',
-  yearly: 'Ogni anno',
-};
 
 function merchantLabel(tx: Transaction): string {
   return displayMerchant(counterpartyRaw(tx) || tx.merchantKey || tx.remittanceInformation) || 'Movimento';

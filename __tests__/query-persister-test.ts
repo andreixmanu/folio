@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { QueryClient } from '@tanstack/react-query';
 
-import { persistPortfolioCache, restorePortfolioCache } from '@/services/query-persister';
+import { persistPortfolioCache, restorePortfolioCache, subscribePortfolioCache } from '@/services/query-persister';
 
 function client(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -101,5 +101,25 @@ describe('portfolio query cache', () => {
     const restored = client();
     await expect(restorePortfolioCache(restored)).resolves.toBeUndefined();
     expect(restored.getQueryData(['wallets'])).toBeUndefined();
+  });
+
+  test('saves after a fresh saved result, not after news or an observer', async () => {
+    jest.useFakeTimers();
+    try {
+      const live = client();
+      const stop = subscribePortfolioCache(live);
+      live.setQueryData(['news', 'all'], [{ id: 'n' }]);
+      jest.advanceTimersByTime(10_000);
+      expect(await AsyncStorage.getItem('folio-query-cache-v1')).toBeNull();
+
+      live.setQueryData(['quotes', 'crypto', 'BTC'], { quotes: [] });
+      jest.advanceTimersByTime(10_000);
+      await Promise.resolve();
+      const raw = await AsyncStorage.getItem('folio-query-cache-v1');
+      expect(raw).toContain('"BTC"');
+      stop();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

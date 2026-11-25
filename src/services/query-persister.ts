@@ -5,6 +5,8 @@ import { AppState } from 'react-native';
 const STORAGE_KEY = 'folio-query-cache-v1';
 /** Last portfolio is still worth showing after a few days offline; quotes refetch on open. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Quotes land every 30s. The app also saves on leaving the foreground, so a longer wait loses nothing. */
+const SAVE_DEBOUNCE_MS = 5_000;
 const PERSISTED_ROOTS = new Set(['wallets', 'ibkr', 'okx', 'quotes', 'history']);
 
 type Persisted = { savedAt: number; state: DehydratedState };
@@ -49,9 +51,15 @@ export function subscribePortfolioCache(client: QueryClient): () => void {
   };
   const schedule = () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, 500);
+    timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
   };
-  const unsubscribe = client.getQueryCache().subscribe(schedule);
+  // Only a fresh result for a saved query changes what is on disk. Observers mounting,
+  // fetch starts and errors fire the cache too, and each save serialises every saved series.
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'success') return;
+    if (!PERSISTED_ROOTS.has(String(event.query.queryKey[0]))) return;
+    schedule();
+  });
   const appSub = AppState.addEventListener('change', (status) => {
     if (status !== 'active') flush();
   });
