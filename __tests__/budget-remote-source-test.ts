@@ -19,6 +19,24 @@ function fakeFetch(handler: (url: URL) => { status?: number; body: unknown }) {
 }
 
 describe('RemoteBudgetDataSource', () => {
+  test('a request that never answers ends in a timeout error', async () => {
+    jest.useFakeTimers();
+    try {
+      const hang = jest.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      );
+      const source = createRemoteBudgetSource({ baseUrl: 'https://api.example', token: 't', fetch: hang as unknown as typeof fetch });
+      const pending = source.getAccounts().catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(46_000);
+      expect(await pending).toMatchObject({ name: 'RemoteBudgetError', code: 'timeout' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('lists accounts with the app token', async () => {
     const { impl, calls } = fakeFetch(() => ({ body: { accounts: [{ id: 'revolut-1', provider: 'revolut', name: 'Some Person' }] } }));
     const source = createRemoteBudgetSource({ baseUrl: 'https://api.example/', token: 'tok', fetch: impl });

@@ -19,6 +19,9 @@ export type RemoteBudgetSourceOptions = {
   maxPages?: number;
 };
 
+/** Per request. A bank sync can take a while, so this is generous. */
+const REQUEST_TIMEOUT_MS = 45_000;
+
 export class RemoteBudgetError extends Error {
   constructor(
     message: string,
@@ -38,10 +41,21 @@ export function createRemoteBudgetSource(options: RemoteBudgetSourceOptions): Bu
 
   async function request<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
     const token = typeof options.token === 'function' ? await options.token() : options.token;
-    const res = await fetchImpl(`${base}${path}`, {
-      method,
-      headers: { 'X-Folio-Token': token, Accept: 'application/json' },
-    });
+    // A stalled connection would leave Movimenti on its skeleton with no way out.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetchImpl(`${base}${path}`, {
+        method,
+        headers: { 'X-Folio-Token': token, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+    } catch (e) {
+      throw controller.signal.aborted ? new RemoteBudgetError('Timeout della richiesta', 0, 'timeout') : e;
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) {
       let code: string | undefined;
       try {
