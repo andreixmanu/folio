@@ -22,9 +22,17 @@ export const EMPTY_FILTERS: TxFilters = {
   direction: 'all',
 };
 
+/** Rows are immutable, so the folded text is built once per row, not once per keystroke. */
+const haystacks = new WeakMap<Transaction, string>();
+
 function searchHaystack(tx: Transaction): string {
-  const raw = counterpartyRaw(tx);
-  return foldLight([displayMerchant(raw || tx.merchantKey), raw, tx.remittanceInformation ?? ''].join(' '));
+  let text = haystacks.get(tx);
+  if (text === undefined) {
+    const raw = counterpartyRaw(tx);
+    text = foldLight([displayMerchant(raw || tx.merchantKey), raw, tx.remittanceInformation ?? ''].join(' '));
+    haystacks.set(tx, text);
+  }
+  return text;
 }
 
 /** Keeps the input order. Amount zero matches `all` only. */

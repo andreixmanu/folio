@@ -139,7 +139,18 @@ const DISPLAY: Record<string, string> = {
 const PARTICLE = new Set(['del', 'della', 'dei', 'di', 'da', 'e', 'de']);
 
 /** Lowercase, strip accents, turn punctuation into spaces. Keeps `+` and `&`. */
+let lastFoldIn: string | undefined;
+let lastFoldOut = '';
+
 export function foldLight(raw: string): string {
+  // One row asks for the same folded text several times in a row (keywords, interest, savings, deposit leg).
+  if (raw === lastFoldIn) return lastFoldOut;
+  lastFoldIn = raw;
+  lastFoldOut = fold(raw);
+  return lastFoldOut;
+}
+
+function fold(raw: string): string {
   return raw
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -155,10 +166,37 @@ export function tokenize(text: string): string[] {
   return text.split(/[^a-z0-9+&]+/).filter(Boolean);
 }
 
+/**
+ * The categoriser asks the same haystack about ~150 phrases in a row, and the phrases are
+ * constants. Remember the last haystack's tokens and every phrase's tokens instead of
+ * splitting both on each call. Tokens are only read, never changed.
+ */
+let lastText: string | undefined;
+let lastTokens: string[] = [];
+const phraseTokens = new Map<string, string[]>();
+
+function tokensOf(text: string): string[] {
+  if (text !== lastText) {
+    lastText = text;
+    lastTokens = tokenize(text);
+  }
+  return lastTokens;
+}
+
+function phraseTokensOf(phrase: string): string[] {
+  let tokens = phraseTokens.get(phrase);
+  if (!tokens) {
+    if (phraseTokens.size >= 1000) phraseTokens.clear();
+    tokens = tokenize(phrase);
+    phraseTokens.set(phrase, tokens);
+  }
+  return tokens;
+}
+
 /** Word-boundary phrase match. `bar` does not match `barbiere` or `barilla`. */
 export function containsPhrase(text: string, phrase: string): boolean {
-  const hay = tokenize(text);
-  const needle = tokenize(phrase);
+  const hay = tokensOf(text);
+  const needle = phraseTokensOf(phrase);
   if (needle.length === 0 || hay.length < needle.length) return false;
   for (let i = 0; i <= hay.length - needle.length; i += 1) {
     let found = true;

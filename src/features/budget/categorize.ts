@@ -340,17 +340,24 @@ export function isInterestCredit(
 
 type DepositLegSource = Pick<Transaction, 'amount' | 'creditorName' | 'debtorName' | 'remittanceInformation'>;
 
+const depositLegs = new WeakMap<object, 'to' | 'from' | null>();
+
 /**
  * “to conto deposito” / “from conto deposito” anywhere in the note or the
  * counterparty, including a free-text prefix and a truncated ending.
  * Both phrases at once is ambiguous and counts as neither.
  */
 function contoDepositoLeg(tx: DepositLegSource): 'to' | 'from' | null {
+  // Every screen asks this about every row, often several times per render. Rows are
+  // immutable once categorised, so the answer is kept per object.
+  const known = depositLegs.get(tx);
+  if (known !== undefined) return known;
   const haystack = foldLight(`${counterpartyRaw(tx)} ${tx.remittanceInformation ?? ''}`);
   const to = containsPhrase(haystack, 'to conto deposito');
   const from = containsPhrase(haystack, 'from conto deposito');
-  if (to === from) return null;
-  return to ? 'to' : 'from';
+  const leg = to === from ? null : to ? 'to' : 'from';
+  depositLegs.set(tx, leg);
+  return leg;
 }
 
 /**
@@ -446,8 +453,11 @@ export function categorize(tx: Transaction, options: CategorizeOptions): Categor
   const haystack = haystackFor(tx, merchantKey);
 
   if (merchantKey) {
-    const rule = [...options.userRules].reverse().find((item) => item.merchantKey === merchantKey);
-    if (rule) return { categoryId: rule.categoryId, source: 'user' };
+    // The newest rule for a merchant wins.
+    for (let i = options.userRules.length - 1; i >= 0; i -= 1) {
+      const rule = options.userRules[i];
+      if (rule && rule.merchantKey === merchantKey) return { categoryId: rule.categoryId, source: 'user' };
+    }
   }
 
   if (options.builtinRules) {
