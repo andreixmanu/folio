@@ -28,7 +28,7 @@ export type BinaryFetcher = (url: string) => Promise<LogoResult>;
 const MAX_LOGO_BYTES = 512 * 1024;
 
 export const defaultFetchLogo: BinaryFetcher = async (url) => {
-  const res = await fetch(url, { headers: { 'User-Agent': 'folio-worker/0.1' } });
+  const res = await fetch(url, { headers: { 'User-Agent': 'folio-worker/0.1' }, signal: AbortSignal.timeout(6_000) });
   const type = res.headers.get('content-type') ?? '';
   if (res.status === 404 || (res.ok && !type.startsWith('image/'))) return null;
   if (!res.ok) throw new Error(`Logo upstream HTTP ${res.status}`);

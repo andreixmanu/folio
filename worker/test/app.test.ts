@@ -60,6 +60,17 @@ describe('worker app', () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: 'Kraken: EService:Unavailable' });
   });
+
+  test('a timed-out or refused Kraken call is a 502, not a 500', async () => {
+    const timedOut = createApp({
+      fetch: async (_url, init) => {
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        throw new DOMException('timeout', 'TimeoutError');
+      },
+    });
+    const res = await timedOut.request('/prices?symbols=BTC');
+    expect(res.status).toBe(502);
+  });
 });
 
 describe('GET /history KV fallback', () => {

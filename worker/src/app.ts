@@ -25,6 +25,7 @@ import { getWalletsResponse } from "./wallets";
 import type { FetchImpl } from "./wallets/types";
 import type { XaiFetcher } from "./xai-auth";
 
+const UPSTREAM_TIMEOUT_MS = 8_000;
 const TICKER_TTL_SEC = 30;
 const LOGO_TTL_SEC = 7 * 86_400;
 const LOGO_MISS_TTL_SEC = 86_400;
@@ -57,9 +58,16 @@ async function defaultFetchJson(
   url: string,
   fetchImpl: FetchImpl,
 ): Promise<unknown> {
-  const res = await fetchImpl(url, {
-    headers: { "User-Agent": "folio-worker/0.1" },
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      headers: { "User-Agent": "folio-worker/0.1" },
+      // A hung upstream would hold /prices, /history and /okx open with nothing to show.
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+  } catch {
+    throw new KrakenError("Kraken non raggiungibile", 502);
+  }
   if (!res.ok)
     throw new KrakenError(
       `Kraken HTTP ${res.status}`,
