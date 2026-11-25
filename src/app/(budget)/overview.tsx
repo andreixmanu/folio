@@ -93,9 +93,11 @@ export default function OverviewScreen() {
   const numbers = useBudgetScreenNumbers(transactions, today);
   // The deposit account is not in the bank feed. Until its moves are loaded the
   // card is omitted; once they are, Saldo totale includes the estimate.
-  const shownAccounts = accounts
-    ? withEstimatedDeposit(accounts, transactions ? estimatedDepositBalance(transactions) : 0)
-    : [];
+  const depositEstimate = useMemo(() => (transactions ? estimatedDepositBalance(transactions) : 0), [transactions]);
+  const shownAccounts = useMemo(
+    () => (accounts ? withEstimatedDeposit(accounts, depositEstimate) : []),
+    [accounts, depositEstimate],
+  );
   const total = sumEurBalances(shownAccounts);
   const comparison = numbers?.comparison ?? null;
   const cumulative = numbers?.cumulative ?? null;
