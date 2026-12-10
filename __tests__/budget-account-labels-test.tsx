@@ -86,9 +86,38 @@ describe('Revolut account labels and euro totals', () => {
   test('a linked savings account keeps its balance and drops the estimate', () => {
     const current = revolut({ id: 'main', kind: 'current', balance: { amount: 8.09, currency: 'EUR' } });
     const savings = revolut({ id: 'dep', kind: 'savings', balance: { amount: 900, currency: 'EUR' } });
-    const shown = withEstimatedDeposit([savings, current], 563);
+    const shown = withEstimatedDeposit([savings, current], 563, { amount: 12450.5, baselineEstimate: 563 });
     expect(shown.map((account) => account.id)).toEqual(['dep', 'main']);
     expect(sumEurBalances(shown)).toBe(908.09);
     expect(withEstimatedDeposit([current], 0).map((account) => account.id)).toEqual(['main']);
+  });
+
+  test('a manual anchor replaces the estimate and stays in the total, including zero', async () => {
+    const current = revolut({ id: 'main', kind: 'current', balance: { amount: 8.09, currency: 'EUR' } });
+    const saved = { amount: 12450.5, baselineEstimate: 563 };
+    const shown = withEstimatedDeposit([current], 563, saved);
+    expect(shown.map((account) => account.id)).toEqual(['main', ESTIMATED_DEPOSIT_ID]);
+    expect(shown[1]).toMatchObject({
+      name: 'Conto deposito',
+      institutionName: 'aggiornato a mano',
+      kind: 'savings',
+      balance: { amount: 12450.5, currency: 'EUR' },
+    });
+    expect(sumEurBalances(shown)).toBe(8.09 + 12450.5);
+
+    const afterTransfer = withEstimatedDeposit([current], 663, saved);
+    expect(afterTransfer[1]?.balance.amount).toBe(12550.5);
+    expect(sumEurBalances(afterTransfer)).toBe(8.09 + 12550.5);
+
+    const zero = withEstimatedDeposit([current], 100, { amount: 0, baselineEstimate: 100 });
+    expect(zero[1]).toMatchObject({ institutionName: 'aggiornato a mano', balance: { amount: 0 } });
+    expect(sumEurBalances(zero)).toBe(8.09);
+
+    await renderWithProviders(<BudgetHero total={sumEurBalances(zero)} accounts={zero} masked={false} />);
+    expect(screen.getByText('aggiornato a mano')).toBeTruthy();
+    expect(screen.getByTestId('budget-balance-split').props.children).toBe(
+      `${formatMoney(8.09)} liquidi · ${formatMoney(0)} in deposito`,
+    );
+    expect(screen.getByText(formatMoney(0))).toBeTruthy();
   });
 });

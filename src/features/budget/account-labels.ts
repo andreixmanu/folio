@@ -5,6 +5,7 @@
  * recognise “I paid myself”. Never render `holderKey`.
  */
 
+import { calibratedDepositBalance, type DepositCalibration } from './deposit';
 import { normalizeMerchant } from './merchant';
 import { money, sumAmounts, type Account } from './model';
 
@@ -237,18 +238,26 @@ export function splitEurBalances(
 /**
  * No linked savings account: append the giroconto estimate as “Conto deposito”.
  * A real savings balance replaces it, so the two are never added together.
- * `0` leaves the list unchanged.
+ * `0` with no calibration leaves the list unchanged. A calibration shows the
+ * adjusted balance, including 0, labelled “aggiornato a mano”.
  */
-export function withEstimatedDeposit(accounts: readonly Account[], depositEuros: number): Account[] {
-  if (!(depositEuros > 0) || accounts.some((account) => account.kind === 'savings')) return [...accounts];
+export function withEstimatedDeposit(
+  accounts: readonly Account[],
+  depositEuros: number,
+  calibration?: DepositCalibration | null,
+): Account[] {
+  if (accounts.some((account) => account.kind === 'savings')) return [...accounts];
+  const manual = calibration != null;
+  const amount = manual ? calibratedDepositBalance(depositEuros, calibration) : depositEuros;
+  if (!(amount > 0) && !manual) return [...accounts];
   const card: Account = {
     id: ESTIMATED_DEPOSIT_ID,
     provider: 'estimated',
     name: 'Conto deposito',
     // AccountStrip prints this under the name when there is no IBAN.
-    institutionName: 'stimato',
+    institutionName: manual ? 'aggiornato a mano' : 'stimato',
     currency: 'EUR',
-    balance: money(depositEuros),
+    balance: money(Math.max(0, amount)),
     balanceUpdatedAt: '',
     kind: 'savings',
   };

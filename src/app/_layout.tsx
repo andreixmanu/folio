@@ -21,6 +21,7 @@ import { Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ModeTransitionOverlay } from '@/components/navigation/mode-transition-overlay';
+import { useDepositStore } from '@/features/budget/deposit-store';
 import { useBudgetStore } from '@/features/budget/store';
 import { createQueryClient, useAppStateFocus } from '@/services/query-client';
 import { restorePortfolioCache, subscribePortfolioCache } from '@/services/query-persister';
@@ -129,6 +130,7 @@ export default function RootLayout() {
     Inter_800ExtraBold,
   });
   const budgetHydrated = useBudgetStore((s) => s.hasHydrated);
+  const depositHydrated = useDepositStore((s) => s.hasHydrated);
   const modeHydrated = useModeStore((s) => s.hasHydrated);
   const balancesHydrated = useUiStore((s) => s.balancesHydrated);
 
@@ -149,12 +151,14 @@ export default function RootLayout() {
   }, [queryClient]);
 
   // Local reads only, in parallel: categories (a tap must not clobber them),
-  // the last mode, the privacy flag, the saved theme, fonts, and the portfolio cache.
-  // The splash stays up until the UI store rehydrates, so the first paint
-  // already has the saved theme. Network refresh happens after that.
+  // the last mode, the privacy flag, the saved theme, the deposit anchor,
+  // fonts, and the portfolio cache. The splash stays up until those stores
+  // rehydrate, so the first paint already has the saved theme and deposit
+  // balance. Network refresh happens after that.
   const ready =
     (fontsLoaded || fontError !== null) &&
     budgetHydrated &&
+    depositHydrated &&
     modeHydrated &&
     balancesHydrated &&
     cacheReady;

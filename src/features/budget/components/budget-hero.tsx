@@ -1,7 +1,7 @@
 import Animated from 'react-native-reanimated';
 
 import { AppText, HeroBalance } from '@/components/ui';
-import { splitEurBalances } from '@/features/budget/account-labels';
+import { ESTIMATED_DEPOSIT_ID, splitEurBalances } from '@/features/budget/account-labels';
 import { formatMoney, MASK } from '@/lib/format';
 import { enterFade, useTheme } from '@/theme';
 
@@ -14,13 +14,17 @@ export function BudgetHero({
   total,
   accounts,
   masked,
+  onEditDeposit,
 }: {
   total: number;
   accounts: readonly Account[];
   masked: boolean;
+  /** Present when the estimated Conto deposito can be corrected by hand. */
+  onEditDeposit?: () => void;
 }) {
   const theme = useTheme();
   const split = splitEurBalances(accounts);
+  const showSplit = split.deposit !== 0 || accounts.some((account) => account.id === ESTIMATED_DEPOSIT_ID);
   return (
     <Animated.View
       entering={enterFade()}
@@ -35,14 +39,14 @@ export function BudgetHero({
       <AppText variant="caption" color="textSecondary">
         Saldo totale
       </AppText>
-      {split.deposit !== 0 ? (
+      {showSplit ? (
         <AppText variant="caption" color="textTertiary" testID="budget-balance-split">
           {masked
             ? `${MASK} liquidi · ${MASK} in deposito`
             : `${formatMoney(split.liquidity)} liquidi · ${formatMoney(split.deposit)} in deposito`}
         </AppText>
       ) : null}
-      <AccountStrip accounts={accounts} masked={masked} bleed={false} />
+      <AccountStrip accounts={accounts} masked={masked} bleed={false} onEditDeposit={onEditDeposit} />
     </Animated.View>
   );
 }

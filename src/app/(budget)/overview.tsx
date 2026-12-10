@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { SpendCompareChart } from '@/components/charts/spend-compare-chart';
@@ -16,10 +16,12 @@ import {
   SectionTitle,
   Skeleton,
 } from '@/components/ui';
-import { sumEurBalances, withEstimatedDeposit } from '@/features/budget/account-labels';
+import { ESTIMATED_DEPOSIT_ID, sumEurBalances, withEstimatedDeposit } from '@/features/budget/account-labels';
 import { estimatedDepositBalance } from '@/features/budget/categorize';
 import { BudgetHero, CategorySpendRow, RecurringPaymentRow, TransactionRow } from '@/features/budget/components';
+import { DepositBalanceSheet } from '@/features/budget/components/deposit-balance-sheet';
 import { civilDate } from '@/features/budget/dates';
+import { useDepositStore } from '@/features/budget/deposit-store';
 import {
   useAccounts,
   useBudgetScreenNumbers,
@@ -91,13 +93,19 @@ export default function OverviewScreen() {
   const transactions = transactionsQuery.data;
   const recurring = useRecurring(transactions, today);
   const numbers = useBudgetScreenNumbers(transactions, today);
-  // The deposit account is not in the bank feed. Until its moves are loaded the
-  // card is omitted; once they are, Saldo totale includes the estimate.
+  const depositReady = useDepositStore((state) => state.hasHydrated);
+  const calibration = useDepositStore((state) => state.calibration);
+  const [depositOpen, setDepositOpen] = useState(false);
+  // The deposit account is not in the bank feed. Until its moves (and any saved
+  // calibration) are loaded the card is omitted; Saldo totale then includes the
+  // estimate, shifted by the manual anchor when Andrei has set one.
   const depositEstimate = useMemo(() => (transactions ? estimatedDepositBalance(transactions) : 0), [transactions]);
-  const shownAccounts = useMemo(
-    () => (accounts ? withEstimatedDeposit(accounts, depositEstimate) : []),
-    [accounts, depositEstimate],
-  );
+  const shownAccounts = useMemo(() => {
+    if (!accounts) return [];
+    const ready = transactions != null && depositReady;
+    return withEstimatedDeposit(accounts, ready ? depositEstimate : 0, ready ? calibration : null);
+  }, [accounts, transactions, depositReady, depositEstimate, calibration]);
+  const depositCard = shownAccounts.find((account) => account.id === ESTIMATED_DEPOSIT_ID);
   const total = sumEurBalances(shownAccounts);
   const comparison = numbers?.comparison ?? null;
   const cumulative = numbers?.cumulative ?? null;
@@ -134,7 +142,12 @@ export default function OverviewScreen() {
         )
       ) : (
         <>
-          <BudgetHero total={total} accounts={shownAccounts} masked={masked} />
+          <BudgetHero
+            total={total}
+            accounts={shownAccounts}
+            masked={masked}
+            onEditDeposit={depositCard ? () => setDepositOpen(true) : undefined}
+          />
 
           {!transactions || !comparison || !cumulative ? (
             transactionsQuery.isError ? (
@@ -274,6 +287,20 @@ export default function OverviewScreen() {
           )}
         </>
       )}
+      {depositOpen && depositCard ? (
+        <DepositBalanceSheet
+          amount={depositCard.balance.amount}
+          estimate={depositEstimate}
+          manual={calibration != null}
+          onSave={(amount) => {
+            if (useDepositStore.getState().setCalibration(amount, depositEstimate)) setDepositOpen(false);
+          }}
+          onRestore={() => {
+            if (useDepositStore.getState().clearCalibration()) setDepositOpen(false);
+          }}
+          onClose={() => setDepositOpen(false)}
+        />
+      ) : null}
     </Screen>
   );
 }

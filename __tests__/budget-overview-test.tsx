@@ -10,6 +10,8 @@ import { CategoryBadge } from '@/features/budget/components';
 import { MoneyText } from '@/features/budget/components/money-text';
 import { applyCategories, estimatedDepositBalance } from '@/features/budget/categorize';
 import { budgetSource } from '@/features/budget/data-source';
+import { formatEuroInput } from '@/features/budget/deposit';
+import { useDepositStore } from '@/features/budget/deposit-store';
 import { createMockBudgetData } from '@/features/budget/mock-data';
 import { CATEGORY_IDS, DEFAULT_BUDGETS, type Account } from '@/features/budget/model';
 import { detectRecurring, upcomingPayments } from '@/features/budget/recurring';
@@ -59,10 +61,13 @@ function emptyBudgetState() {
 beforeEach(async () => {
   await AsyncStorage.clear();
   useBudgetStore.setState(emptyBudgetState());
+  useDepositStore.setState({ calibration: null, hasHydrated: false });
   await act(async () => {
     await useBudgetStore.persist.rehydrate();
+    await useDepositStore.persist.rehydrate();
   });
   useBudgetStore.setState(emptyBudgetState());
+  useDepositStore.setState({ calibration: null, hasHydrated: true });
   useUiStore.setState({ hideBalances: false });
   jest.mocked(router.navigate).mockClear();
 });
@@ -164,6 +169,59 @@ describe('budget overview', () => {
       resolveAccounts?.(accounts);
     });
     expect(await screen.findByTestId('budget-total')).toBeTruthy();
+  });
+
+  test('edits the deposit by hand, then restores the giroconto estimate', async () => {
+    await renderWithProviders(<OverviewScreen />);
+    expect(await screen.findByText('stimato')).toBeTruthy();
+    expect(screen.getByTestId('deposit-edit-icon')).toBeTruthy();
+
+    const now = new Date();
+    const data = createMockBudgetData(now);
+    const estimate = estimatedDepositBalance(data.transactions);
+    const automatic = sumEurBalances(withEstimatedDeposit(data.accounts, estimate));
+    expect(screen.getByTestId('budget-total').props.accessibilityLabel).toBe(formatMoney(automatic));
+
+    await fireEvent.press(screen.getByTestId('budget-account-estimated-conto-deposito'));
+    expect(screen.getByText('Saldo conto deposito')).toBeTruthy();
+    expect(screen.getByTestId('deposit-estimate').props.children).toBe(
+      `Stima dai giroconti: ${formatMoney(estimate)}. I prossimi giroconti aggiornano questo saldo.`,
+    );
+    expect(screen.queryByTestId('deposit-reset')).toBeNull();
+    expect(screen.getByTestId('deposit-input').props.value).toBe(formatEuroInput(estimate));
+
+    await fireEvent.changeText(screen.getByTestId('deposit-input'), 'nope');
+    await fireEvent.press(screen.getByTestId('deposit-save'));
+    expect(screen.getByTestId('deposit-sheet')).toBeTruthy();
+    expect(useDepositStore.getState().calibration).toBeNull();
+
+    await fireEvent.changeText(screen.getByTestId('deposit-input'), '12450,50');
+    await fireEvent.press(screen.getByTestId('deposit-cancel'));
+    expect(screen.queryByTestId('deposit-sheet')).toBeNull();
+    expect(useDepositStore.getState().calibration).toBeNull();
+    expect(screen.getByText('stimato')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('budget-account-estimated-conto-deposito'));
+    await fireEvent.changeText(screen.getByTestId('deposit-input'), '12450,50');
+    await fireEvent.press(screen.getByTestId('deposit-save'));
+
+    const saved = sumEurBalances(
+      withEstimatedDeposit(data.accounts, estimate, { amount: 12450.5, baselineEstimate: estimate }),
+    );
+    expect(screen.queryByTestId('deposit-sheet')).toBeNull();
+    expect(screen.getByText('aggiornato a mano')).toBeTruthy();
+    expect(screen.queryByText('stimato')).toBeNull();
+    expect(screen.getByTestId('budget-total').props.accessibilityLabel).toBe(formatMoney(saved));
+    expect(String(screen.getByTestId('budget-balance-split').props.children)).toContain(formatMoney(12450.5));
+    expect(useDepositStore.getState().calibration).toEqual({ amount: 12450.5, baselineEstimate: estimate });
+
+    await fireEvent.press(screen.getByTestId('budget-account-estimated-conto-deposito'));
+    expect(screen.getByTestId('deposit-input').props.value).toBe('12450,50');
+    await fireEvent.press(screen.getByTestId('deposit-reset'));
+    expect(screen.getByText('stimato')).toBeTruthy();
+    expect(screen.queryByText('aggiornato a mano')).toBeNull();
+    expect(screen.getByTestId('budget-total').props.accessibilityLabel).toBe(formatMoney(automatic));
+    expect(useDepositStore.getState().calibration).toBeNull();
   });
 });
 
