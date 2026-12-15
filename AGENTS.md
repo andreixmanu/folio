@@ -39,3 +39,57 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Folio
+
+Personal investment and budget app (Android preview APK and web). Expo SDK 58 (`expo` ~58.0.26), TypeScript strict, Expo Router in `src/app`, React Query (`@tanstack/react-query`), Zustand. UI copy is Italian (`it-IT`).
+
+### Architecture
+
+- `src/app/` — routes. `(invest)`: portfolio, news, assistant, settings. `(budget)`: overview, transactions, analytics, budgets, budget-settings. Also `category/[id]` and `transaction/[id]`. `index` opens the saved mode.
+- `src/features/` — screen sections: portfolio, budget, news, assistant, settings.
+- `src/services/` — domain types, Worker clients, React Query hooks. Switch sources in `src/services/sources.ts`.
+- `src/store/` — Zustand (mode, range, filters, privacy mode, theme).
+- `src/components/`, `src/theme/`, `src/lib/` — UI, tokens (color, type, motion), formatting.
+- `shared/` — pending-payment match used by the app and the Worker.
+- `worker/` — Cloudflare Worker `folio-api` (Hono). KV `XAI_AUTH`, D1 `BANK_DB` (`folio-bank`, `worker/migrations/`). Code in `worker/src/`, vitest in `worker/test/`.
+
+The Worker is the only caller of these sources (read-only):
+
+- IBKR Flex stocks and ETFs (`GET /positions`). Marks and history are Yahoo, in EUR.
+- On-chain Tangem wallets (`GET /wallets`: Bitcoin, Ethereum, USDC, USDT), priced via Kraken.
+- OKX balances (`GET /okx`). Missing OKX secrets return `{ configured: false }`.
+- Enable Banking AIS (`/bank/*`). `worker/README.md` names Revolut, Isybank, and ING Italia. The budget book stays on the local mock unless `EXPO_PUBLIC_BUDGET_SOURCE=remote`.
+- `GET /news` (RSS/Atom, no token) and `POST /chat` (xAI, markets only). The app sends `X-Folio-Token` and does not hold upstream keys.
+
+### Commands
+
+```bash
+npm test                        # jest (app). A single-file run may need --forceExit
+npm run typecheck               # tsc --noEmit (app; tsconfig excludes worker/)
+npm run lint                    # expo lint
+npm run doctor                  # expo-doctor
+cd worker && npm test           # vitest
+cd worker && npm run typecheck  # tsc --noEmit
+```
+
+### Releases
+
+Pure JS/TS changes ship as an EAS Update on channel `preview`. `runtimeVersion.policy` is `appVersion`, so the update reaches preview builds of the version in `app.json`.
+
+A native fingerprint change needs a new EAS build: a native dependency, native config in `app.json`, or icons/splash. `ios/` and `android/` are generated. Do not create or edit them.
+
+A push to `master` runs `.eas/workflows/android-preview.yml`: fingerprint the `preview` environment, then publish an update on channel `preview` if that Android fingerprint already has a build, otherwise start an internal Android preview APK. `[eas skip]`, `[skip eas]`, or `[no eas]` in the commit message skips the run. See `docs/eas-workflows.md`.
+
+From `worker/`, deploy with `npx wrangler deploy`.
+
+### Agent rules
+
+- Never deploy the Worker, push to GitHub, publish an OTA update, or start an EAS build unless the human explicitly asks.
+- Never hardcode or print secrets, tokens, account IDs, IBANs, or personal transaction data.
+- Secrets are Worker secrets (`npx wrangler secret put` from `worker/`) or EAS environment variables. `EXPO_PUBLIC_*` is only for non-secret values (`EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_BUDGET_SOURCE`). Do not add a secret under `EXPO_PUBLIC_`. `EXPO_PUBLIC_CHAT_TOKEN` is the legacy static token until a device is paired; do not copy that pattern.
+- Never commit `screenshots/` (gitignored; open-banking shots can hold real account data).
+- Commit locally, in small logical commits. Do not push unless asked.
+- Run typecheck, lint, and tests before declaring done: the app, and the Worker too if you touched `worker/` or `shared/`.
+- Keep the Seamless UI: compact, sober motion, dark and light. Change it only when asked.
+- Do not add a native dependency without saying it needs a new EAS build.
